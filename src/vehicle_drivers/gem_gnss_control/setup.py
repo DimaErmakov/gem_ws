@@ -25,6 +25,7 @@ setup(
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
+            'object_detector = gem_gnss_control.object_detector:main',
             'pure_pursuit = gem_gnss_control.pure_pursuit:main',
             'pure_pursuit_test = gem_gnss_control.pure_pursuit_test:main',
             'joystick_command = gem_gnss_control.joystick_command:main',
