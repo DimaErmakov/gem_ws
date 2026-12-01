@@ -14,7 +14,7 @@ import json
 import time
 import math
 import numpy as np
-from numpy import linalg as la
+
 import scipy.signal as signal
 import pymap3d as pm
 import pygame
@@ -35,9 +35,9 @@ from pacmod2_msgs.msg import (
     SystemRptInt,
 )
 
-from sensor_msgs.msg import CameraInfo, Image, NavSatFix, PointCloud2
+from sensor_msgs.msg import Image, NavSatFix, PointCloud2
 from septentrio_gnss_driver.msg import INSNavGeod
-from nav_msgs.msg import Odometry, Path
+from nav_msgs.msg import Odometry
 from geometry_msgs.msg import PointStamped
 import torch
 from cv_bridge import CvBridge
@@ -214,9 +214,9 @@ class PurePursuit(Node):
 
         self._img_width = self.get_parameter("img_width").value
         self._img_height = self.get_parameter("img_height").value
-        self.declare_parameter("height_of_cones_theshold", 1)  # real height is 0.75
-        self.height_of_cones_theshold = self.get_parameter(
-            "height_of_cones_theshold"
+        self.declare_parameter("height_of_cones_threshold", 1)  # real height is 0.75
+        self.height_of_cones_threshold = self.get_parameter(
+            "height_of_cones_threshold"
         ).value
         self.declare_parameter("camera_topic", "/oak/rgb/image_raw")
         self.camera_topic = self.get_parameter("camera_topic").value
@@ -261,21 +261,27 @@ class PurePursuit(Node):
         self.object_stop_brake = self.get_parameter("object_stop_brake").value
         timeout = self.get_parameter("object_result_timeout_sec").value
         if self.object_control_enabled:
-            if not (self.get_parameter("object_depth_verified").value
-                    and math.isfinite(distance) and distance > 0
-                    and math.isfinite(self.object_stop_brake)
-                    and 0 < self.object_stop_brake <= 0.8
-                    and math.isfinite(timeout) and timeout > 0):
-                raise ValueError("Object control requires verified depth, calibrated positive "
-                                 "stop distance/brake, and a positive timeout")
+            if not (
+                self.get_parameter("object_depth_verified").value
+                and math.isfinite(distance)
+                and distance > 0
+                and math.isfinite(self.object_stop_brake)
+                and 0 < self.object_stop_brake <= 0.8
+                and math.isfinite(timeout)
+                and timeout > 0
+            ):
+                raise ValueError(
+                    "Object control requires verified depth, calibrated positive "
+                    "stop distance/brake, and a positive timeout"
+                )
         self._object_stop = ObjectStop(distance, timeout)
         self._object_brake_started = None
-        self.create_subscription(String, "/gem/objects/detections",
-                                 self._on_object_detections, 1)
+        self.create_subscription(
+            String, "/gem/objects/detections", self._on_object_detections, 1
+        )
 
         # Latest camera-derived waypoints in vehicle frame (x forward, y left), near to far
-        self.path_points_x = np.array([])
-        self.path_points_y = np.array([])
+        self.waypoints = np.empty((0, 2), dtype=float)
         self.waypoint_pixels = []
 
         self.create_subscription(
@@ -437,7 +443,7 @@ class PurePursuit(Node):
         X_cam = (u - self.cx) * depth / self.fx
         # Y_cam = (v - self.cy) * depth / self.fy
 
-        x_veh = depth
+        x_veh = depth + self.offset
         y_veh = -X_cam
 
         return x_veh, y_veh
@@ -530,8 +536,7 @@ class PurePursuit(Node):
         return waypoints, pixels
 
     def _clear_waypoints(self):
-        self.path_points_x = np.array([])
-        self.path_points_y = np.array([])
+        self.waypoints = np.empty((0, 2), dtype=float)
         self.waypoint_pixels = []
 
     def _on_camera_image(self, msg):
@@ -554,6 +559,7 @@ class PurePursuit(Node):
             return
 
         desired_lane, _ = self._lane_keeper.lane_keeping(lane_det_results)
+        self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(desired_lane))
 
         waypoints, self.waypoint_pixels = self.desired_lane_to_waypoints(
             desired_lane, self._depth_m
@@ -563,8 +569,7 @@ class PurePursuit(Node):
             return
 
         wp = np.asarray(waypoints, dtype=float)
-        self.path_points_x = wp[:, 0]
-        self.path_points_y = wp[:, 1]
+        self.waypoints = wp
 
     def _on_depth_image(self, msg: Image):
         """Depth camera frames; stores clean 2D depth in meters and republishes as 32FC1."""
@@ -601,7 +606,9 @@ class PurePursuit(Node):
             throttle_duration_sec=2.0,
         )
         self._lidar_msg = msg
-        self.cone_detected, self.pedestrian_detected = self.detect_objects_and_cones(5.0)
+        self.cone_detected, self.pedestrian_detected = self.detect_objects_and_cones(
+            5.0
+        )
 
     def heading_to_yaw(self, heading):
         return np.radians(90 - heading) if heading < 270 else np.radians(450 - heading)
@@ -643,7 +650,7 @@ class PurePursuit(Node):
     # function to detect if the lidar sees something too close to the car
     # Works as such:
     # 1. Read lidar points into list
-    # 2. Loop through every lidar point, 
+    # 2. Loop through every lidar point,
     #    a. count points closer than threshold but above cone height as pedestrian points
     #    b. count points closer than threshold but below cone height as cone points
     # 3. Interpret results:
@@ -651,69 +658,72 @@ class PurePursuit(Node):
     #    b. If number of cone points exceed threshold but number of pedestrian points does not, return cone detected
     #    c. If neither count exceeds threshold, return both detections as false
     def detect_objects_and_cones(self, threshold=5.0):
+        if getattr(self, "_lidar_msg", None) is None:
+            return False, False
 
-        # Read lidar points into list
-        points = point_cloud2.read_points_list(
+        points = point_cloud2.read_points_numpy(
             self._lidar_msg, field_names=("x", "y", "z")
         )
+        if points is None or len(points) == 0:
+            return False, False
 
-        # Initialize counters and flags
-        points_in_zone = 0
-        pedestrian_point_count = 0
-        cone_point_count = 0
+        # Handle both structured arrays (with x/y/z fields) and plain (N, >=3) arrays
+        if getattr(points.dtype, "names", None):
+            x = np.asarray(points["x"], dtype=np.float64)
+            y = np.asarray(points["y"], dtype=np.float64)
+            z = np.asarray(points["z"], dtype=np.float64)
+        else:
+            arr = np.asarray(points, dtype=np.float64)
+            if arr.ndim != 2 or arr.shape[1] < 3:
+                return False, False
+            x, y, z = arr[:, 0], arr[:, 1], arr[:, 2]
+
+        # Filter out NaN/Inf points (common in Ouster organized point clouds) before comparisons
+        finite = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
+        x, y, z = x[finite], y[finite], z[finite]
+
         pedestrian_count_threshold = 20
         cone_count_threshold = 20
-        obj_detected = False
-        pedestrian_detected = False
-        cone_detected = False
+        z_ground_min = -1.5  # TODO Adjust to match ground height in the LiDAR frame
 
-        # loop through every lidar point
-        for point in points:
-            # front of car, between lanes, within distance threshold, above cone height
-            if (
-                point[0] > 0
-                and -1.5 < point[1] < 1.5
-                and point[2] > self.height_of_cones_theshold
-                and self.dist_3D(point, (0, 0, 0)) < threshold
-            ):
-                if not obj_detected:
-                    print("First object detected at point:", point)
-                    self.get_logger().info(f"First object detected at point: {point}")
-                    obj_detected = True
+        in_xy = (x > 0.0) & (-1.5 < y) & (y < 1.5)
+        in_range = in_xy & ((x**2 + y**2 + z**2) < threshold**2)
 
-                pedestrian_point_count += 1
-                points_in_zone += 1
+        ped_mask = in_range & (z > self.height_of_cones_threshold)
+        cone_mask = (
+            in_range & (z_ground_min < z) & (z <= self.height_of_cones_threshold)
+        )
 
-            # front of car, between lanes, within distance threshold, below cone height
-            if (
-                point[0] > 0
-                and -1.5 < point[1] < 1.5
-                and point[2] <= self.height_of_cones_theshold
-                and self.dist_3D(point, (0, 0, 0)) < threshold
-            ):
-                if not obj_detected:
-                    print("First object detected at point:", point)
-                    self.get_logger().info(f"First object detected at point: {point}")
-                    obj_detected = True
-                    
-                cone_point_count += 1
-                points_in_zone += 1
+        pedestrian_point_count = int(np.count_nonzero(ped_mask))
+        cone_point_count = int(np.count_nonzero(cone_mask))
+        points_in_zone = pedestrian_point_count + cone_point_count
 
+        if points_in_zone > 0:
+            zone_mask = ped_mask | cone_mask
+            idx = int(np.flatnonzero(zone_mask)[0])
+            first_pt = (float(x[idx]), float(y[idx]), float(z[idx]))
+            self.get_logger().info(
+                f"First object detected at point: {first_pt}",
+                throttle_duration_sec=1.0,
+            )
 
-        # print total number of detected obstacle points
-        print("Number of points in detection zone:", points_in_zone)
+        self.get_logger().debug(f"Number of points in detection zone: {points_in_zone}")
 
-        # print total number of detected pedestrian points if pedestrian point threshold was met
-        if (pedestrian_point_count > pedestrian_count_threshold):
-            print("Pedestrian detected with", pedestrian_point_count, "points")
-            self.get_logger().info(f"Pedestrian detected with {pedestrian_point_count} points")
-            pedestrian_detected = True
+        pedestrian_detected = pedestrian_point_count > pedestrian_count_threshold
+        cone_detected = (not pedestrian_detected) and (
+            cone_point_count > cone_count_threshold
+        )
 
-        # otherwise print total number of detected cone points if cone point threshold was met
-        elif (cone_point_count > cone_count_threshold):
-            print("Cone detected with", cone_point_count, "points")
-            self.get_logger().info(f"Cone detected with {cone_point_count} points")
-            cone_detected = True
+        if pedestrian_detected:
+            self.get_logger().info(
+                f"Pedestrian detected with {pedestrian_point_count} points",
+                throttle_duration_sec=1.0,
+            )
+        elif cone_detected:
+            self.get_logger().info(
+                f"Cone detected with {cone_point_count} points",
+                throttle_duration_sec=1.0,
+            )
 
         return cone_detected, pedestrian_detected
 
@@ -749,8 +759,9 @@ class PurePursuit(Node):
             payload = json.loads(msg.data)
         except (ValueError, TypeError):
             payload = {}
-        self._object_stop.update(payload, time.monotonic(),
-                                 self.get_clock().now().nanoseconds * 1e-9)
+        self._object_stop.update(
+            payload, time.monotonic(), self.get_clock().now().nanoseconds * 1e-9
+        )
 
     def _apply_object_stop(self):
         if not self.object_control_enabled:
@@ -767,7 +778,8 @@ class PurePursuit(Node):
         self.accel_pub.publish(self.accel_cmd)
         # Retain the team's ramp duration. Never reduce an operator brake request.
         automatic = self.object_stop_brake * min(
-            1.0, (now - self._object_brake_started) / max(0.01, self.ramp_duration))
+            1.0, (now - self._object_brake_started) / max(0.01, self.ramp_duration)
+        )
         self.brake_cmd.command = max(automatic, max(0.0, min(self.brake_value, 0.8)))
         self.brake_pub.publish(self.brake_cmd)
         self.steer_pub.publish(self.steer_cmd)
@@ -775,7 +787,8 @@ class PurePursuit(Node):
         self.global_pub.publish(self.global_cmd)
         self.get_logger().warn(
             f"Object stop latched: {reason}. Operator takeover and node restart required.",
-            throttle_duration_sec=1.0)
+            throttle_duration_sec=1.0,
+        )
         return True
 
     def control_loop(self):
@@ -904,7 +917,8 @@ class PurePursuit(Node):
                     self.gear_pub.publish(self.gear_cmd)
 
             # No lane this cycle: hold the last steering angle and slow to NO_LANE_SPEED
-            if self.path_points_x.size == 0:
+            waypoints = self.waypoints
+            if waypoints.shape[0] == 0:
                 self.get_logger().warn(
                     "No lane waypoints this cycle, holding course and slowing",
                     throttle_duration_sec=1.0,
@@ -931,8 +945,8 @@ class PurePursuit(Node):
 
             # Pure pursuit in vehicle frame: the car is at the origin with yaw 0,
             # so waypoints (x forward, y left, near to far) are used directly.
-            path_x = self.path_points_x
-            path_y = self.path_points_y
+            path_x = waypoints[:, 0]
+            path_y = waypoints[:, 1]
             wp_size = len(path_x)
             dists = np.hypot(path_x, path_y)
 
@@ -991,7 +1005,7 @@ class PurePursuit(Node):
                 throttle_cmd = pid_throttle_cmd
 
             # If an obstacle is detected, apply brakes, otherwise use PID throttle command
-            if (self.cone_detected or self.pedestrian_detected):
+            if self.cone_detected or self.pedestrian_detected:
                 self.get_logger().info(
                     f"Obstacle detected! Slowing down.",
                     throttle_duration_sec=1.0,
@@ -1001,7 +1015,7 @@ class PurePursuit(Node):
             else:
                 self.accel_cmd.command = throttle_cmd
                 self.brake_cmd.command = max(0.0, min(self.brake_value, 0.8))
-                
+
             self.accel_pub.publish(self.accel_cmd)
             self.brake_pub.publish(self.brake_cmd)
 

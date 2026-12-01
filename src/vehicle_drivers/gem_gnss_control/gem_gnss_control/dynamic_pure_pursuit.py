@@ -211,9 +211,9 @@ class PurePursuit(Node):
 
         self._img_width = self.get_parameter("img_width").value
         self._img_height = self.get_parameter("img_height").value
-        self.declare_parameter("height_of_cones_theshold", 1)  # real height is 0.75
-        self.height_of_cones_theshold = self.get_parameter(
-            "height_of_cones_theshold"
+        self.declare_parameter("height_of_cones_threshold", 1)  # real height is 0.75
+        self.height_of_cones_threshold = self.get_parameter(
+            "height_of_cones_threshold"
         ).value
         self.declare_parameter("camera_topic", "/oak/rgb/image_raw")
         self.camera_topic = self.get_parameter("camera_topic").value
@@ -528,6 +528,7 @@ class PurePursuit(Node):
             return
 
         desired_lane, _ = self._lane_keeper.lane_keeping(lane_det_results)
+        self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(desired_lane))
 
         waypoints, self.waypoint_pixels = self.desired_lane_to_waypoints(
             desired_lane, self._depth_m
@@ -649,7 +650,7 @@ class PurePursuit(Node):
             if (
                 point[0] > 0
                 and -1.5 < point[1] < 1.5
-                and point[2] > self.height_of_cones_theshold
+                and point[2] > self.height_of_cones_threshold
                 and self.dist_3D(point, (0, 0, 0)) < threshold
             ):
                 if not obj_detected:
@@ -664,7 +665,7 @@ class PurePursuit(Node):
             if (
                 point[0] > 0
                 and -1.5 < point[1] < 1.5
-                and point[2] <= self.height_of_cones_theshold
+                and point[2] <= self.height_of_cones_threshold
                 and self.dist_3D(point, (0, 0, 0)) < threshold
             ):
                 if not obj_detected:
