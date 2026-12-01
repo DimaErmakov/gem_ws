@@ -10,6 +10,8 @@
 # ================================================================
 
 import os
+import json
+import time
 import math
 import numpy as np
 from numpy import linalg as la
@@ -20,7 +22,8 @@ import pygame
 import rclpy
 from rclpy.node import Node
 
-from std_msgs.msg import Bool, Float32
+from std_msgs.msg import Bool, Float32, String
+from .object_stop import ObjectStop
 from pacmod2_msgs.msg import (
     PositionWithSpeed,
     VehicleSpeedRpt,
@@ -246,6 +249,29 @@ class PurePursuit(Node):
 
         self._cv_bridge = CvBridge()
         self._depth_m = None
+
+        # Development feature: dormant by default; no model imports in this node.
+        self.declare_parameter("object_control_enabled", False)
+        self.declare_parameter("object_depth_verified", False)
+        self.declare_parameter("object_stop_distance_m", 0.0)
+        self.declare_parameter("object_stop_brake", 0.0)
+        self.declare_parameter("object_result_timeout_sec", 1.0)
+        self.object_control_enabled = self.get_parameter("object_control_enabled").value
+        distance = self.get_parameter("object_stop_distance_m").value
+        self.object_stop_brake = self.get_parameter("object_stop_brake").value
+        timeout = self.get_parameter("object_result_timeout_sec").value
+        if self.object_control_enabled:
+            if not (self.get_parameter("object_depth_verified").value
+                    and math.isfinite(distance) and distance > 0
+                    and math.isfinite(self.object_stop_brake)
+                    and 0 < self.object_stop_brake <= 0.8
+                    and math.isfinite(timeout) and timeout > 0):
+                raise ValueError("Object control requires verified depth, calibrated positive "
+                                 "stop distance/brake, and a positive timeout")
+        self._object_stop = ObjectStop(distance, timeout)
+        self._object_brake_started = None
+        self.create_subscription(String, "/gem/objects/detections",
+                                 self._on_object_detections, 1)
 
         # Latest camera-derived waypoints in vehicle frame (x forward, y left), near to far
         self.path_points_x = np.array([])
@@ -715,6 +741,43 @@ class PurePursuit(Node):
         pt.point.y = y
         self.target_point_pub.publish(pt)
 
+    def _on_object_detections(self, msg):
+        # Disabled mode leaves the original control path untouched.
+        if not self.object_control_enabled:
+            return
+        try:
+            payload = json.loads(msg.data)
+        except (ValueError, TypeError):
+            payload = {}
+        self._object_stop.update(payload, time.monotonic(),
+                                 self.get_clock().now().nanoseconds * 1e-9)
+
+    def _apply_object_stop(self):
+        if not self.object_control_enabled:
+            return False
+        now = time.monotonic()
+        stop, reason = self._object_stop.check(now)
+        if not stop:
+            return False
+        if self._object_brake_started is None:
+            self._object_brake_started = now
+        self.pid_speed.reset()
+        self.kick_start_active = False
+        self.accel_cmd.command = 0.0
+        self.accel_pub.publish(self.accel_cmd)
+        # Retain the team's ramp duration. Never reduce an operator brake request.
+        automatic = self.object_stop_brake * min(
+            1.0, (now - self._object_brake_started) / max(0.01, self.ramp_duration))
+        self.brake_cmd.command = max(automatic, max(0.0, min(self.brake_value, 0.8)))
+        self.brake_pub.publish(self.brake_cmd)
+        self.steer_pub.publish(self.steer_cmd)
+        self.global_cmd.enable = True
+        self.global_pub.publish(self.global_cmd)
+        self.get_logger().warn(
+            f"Object stop latched: {reason}. Operator takeover and node restart required.",
+            throttle_duration_sec=1.0)
+        return True
+
     def control_loop(self):
         joy_enable = self.check_joystick_enable()
 
@@ -826,6 +889,9 @@ class PurePursuit(Node):
                 self.global_cmd.enable = True
                 self.global_pub.publish(self.global_cmd)
 
+                return
+
+            if self._apply_object_stop():
                 return
 
             # Shift to FORWARD if not already in drive (driver presses brake above 50%)
