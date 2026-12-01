@@ -237,6 +237,11 @@ class PurePursuit(Node):
         self.height_of_cones_threshold = self.get_parameter(
             "height_of_cones_threshold"
         ).value
+        # if the lidar is mounted 0.5 meters above the ground, ground_z would be -0.5 TODO
+        self.declare_parameter("ground_z", -1.5)
+        self.ground_z = self.get_parameter("ground_z").value
+        self.declare_parameter("object_min_height", 0.15)
+        self.object_min_height = self.get_parameter("object_min_height").value
         self.declare_parameter("camera_topic", "/oak/rgb/image_raw")
         self.camera_topic = self.get_parameter("camera_topic").value
         self.declare_parameter("lidar_topic", "/ouster/points")
@@ -637,7 +642,7 @@ class PurePursuit(Node):
             return
 
         desired_lane, frame = self._lane_keeper.lane_keeping(lane_det_results)
-        self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(frame))
+        self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(frame, encoding="bgr8"))
 
         waypoints, self.waypoint_pixels = self.desired_lane_to_waypoints(
             desired_lane, depth_map
@@ -696,17 +701,15 @@ class PurePursuit(Node):
         # others
         return 2
 
-    # function to detect if the lidar sees something too close to the car
-    # Works as such:
-    # 1. Read lidar points into list
-    # 2. Loop through every lidar point,
-    #    a. count points closer than threshold but above cone height as pedestrian points
-    #    b. count points closer than threshold but below cone height as cone points
-    # 3. Interpret results:
-    #    a. If number of pedestrian points exceed threshold, return pedestrian detected
-    #    b. If number of cone points exceed threshold but number of pedestrian points does not, return cone detected
-    #    c. If neither count exceeds threshold, return both detections as false
     def detect_objects_and_cones(self, threshold=5.0):
+        """Classify lidar returns in the forward corridor.
+
+        h = height above ground (z - ground_z). Returns with h at or below
+        object_min_height are ignored.
+          pedestrian: h > height_of_cones_threshold
+          cone:       object_min_height < h <= height_of_cones_threshold
+        A class needs more than 20 points; pedestrian takes priority.
+        """
         if getattr(self, "_lidar_msg", None) is None:
             return False, False
 
@@ -716,7 +719,6 @@ class PurePursuit(Node):
         if points is None or len(points) == 0:
             return False, False
 
-        # Handle both structured arrays (with x/y/z fields) and plain (N, >=3) arrays
         if getattr(points.dtype, "names", None):
             x = np.asarray(points["x"], dtype=np.float64)
             y = np.asarray(points["y"], dtype=np.float64)
@@ -727,53 +729,36 @@ class PurePursuit(Node):
                 return False, False
             x, y, z = arr[:, 0], arr[:, 1], arr[:, 2]
 
-        # Filter out NaN/Inf points (common in Ouster organized point clouds) before comparisons
         finite = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
         x, y, z = x[finite], y[finite], z[finite]
 
-        pedestrian_count_threshold = 20
-        cone_count_threshold = 20
-        z_ground_min = -1.5  # TODO Adjust to match ground height in the LiDAR frame
-
-        in_xy = (x > 0.0) & (-1.5 < y) & (y < 1.5)
-        in_range = in_xy & ((x**2 + y**2 + z**2) < threshold**2)
-
-        ped_mask = in_range & (z > self.height_of_cones_threshold)
+        h = z - self.ground_z
+        in_corridor = (
+            (x > 0.0) & (np.abs(y) < 1.5) & (x**2 + y**2 + z**2 < threshold**2)
+        )
+        pedestrian_mask = in_corridor & (h > self.height_of_cones_threshold)
         cone_mask = (
-            in_range & (z_ground_min < z) & (z <= self.height_of_cones_threshold)
+            in_corridor
+            & (h > self.object_min_height)
+            & (h <= self.height_of_cones_threshold)
         )
 
-        pedestrian_point_count = int(np.count_nonzero(ped_mask))
+        pedestrian_point_count = int(np.count_nonzero(pedestrian_mask))
         cone_point_count = int(np.count_nonzero(cone_mask))
-        points_in_zone = pedestrian_point_count + cone_point_count
 
-        if points_in_zone > 0:
-            zone_mask = ped_mask | cone_mask
-            idx = int(np.flatnonzero(zone_mask)[0])
-            first_pt = (float(x[idx]), float(y[idx]), float(z[idx]))
-            self.get_logger().info(
-                f"First object detected at point: {first_pt}",
-                throttle_duration_sec=1.0,
-            )
+        pedestrian_detected = pedestrian_point_count > 20
+        cone_detected = (not pedestrian_detected) and cone_point_count > 20
 
-        self.get_logger().debug(f"Number of points in detection zone: {points_in_zone}")
-
-        pedestrian_detected = pedestrian_point_count > pedestrian_count_threshold
-        cone_detected = (not pedestrian_detected) and (
-            cone_point_count > cone_count_threshold
+        # Logged height percentiles: p5 should sit near 0 when ground_z is correct
+        if np.any(in_corridor):
+            p5, p50, p95 = np.percentile(h[in_corridor], [5, 50, 95])
+            h_info = f"h p5/p50/p95 = {p5:.2f}/{p50:.2f}/{p95:.2f}"
+        else:
+            h_info = "no corridor points"
+        self.get_logger().info(
+            f"Corridor pedestrian={pedestrian_point_count} cone={cone_point_count}, {h_info}",
+            throttle_duration_sec=1.0,
         )
-
-        if pedestrian_detected:
-            self.get_logger().info(
-                f"Pedestrian detected with {pedestrian_point_count} points",
-                throttle_duration_sec=1.0,
-            )
-        elif cone_detected:
-            self.get_logger().info(
-                f"Cone detected with {cone_point_count} points",
-                throttle_duration_sec=1.0,
-            )
-
         return cone_detected, pedestrian_detected
 
     def publish_local_odom(self, x, y, yaw):

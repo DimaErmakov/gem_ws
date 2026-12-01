@@ -10,9 +10,11 @@
 # ================================================================
 
 import os
+import json
+import time
 import math
 import numpy as np
-from numpy import linalg as la
+
 import scipy.signal as signal
 import pymap3d as pm
 import pygame
@@ -20,7 +22,8 @@ import pygame
 import rclpy
 from rclpy.node import Node
 
-from std_msgs.msg import Bool, Float32
+from std_msgs.msg import Bool, Float32, String
+from .object_stop import ObjectStop
 from pacmod2_msgs.msg import (
     PositionWithSpeed,
     VehicleSpeedRpt,
@@ -32,9 +35,9 @@ from pacmod2_msgs.msg import (
     SystemRptInt,
 )
 
-from sensor_msgs.msg import CameraInfo, Image, NavSatFix, PointCloud2
+from sensor_msgs.msg import Image, NavSatFix, PointCloud2
 from septentrio_gnss_driver.msg import INSNavGeod
-from nav_msgs.msg import Odometry, Path
+from nav_msgs.msg import Odometry
 from geometry_msgs.msg import PointStamped
 import torch
 from cv_bridge import CvBridge
@@ -215,6 +218,11 @@ class PurePursuit(Node):
         self.height_of_cones_threshold = self.get_parameter(
             "height_of_cones_threshold"
         ).value
+        # if the lidar is mounted 0.5 meters above the ground, ground_z would be -0.5 TODO
+        self.declare_parameter("ground_z", -1.5)
+        self.ground_z = self.get_parameter("ground_z").value
+        self.declare_parameter("object_min_height", 0.15)
+        self.object_min_height = self.get_parameter("object_min_height").value
         self.declare_parameter("camera_topic", "/oak/rgb/image_raw")
         self.camera_topic = self.get_parameter("camera_topic").value
         self.declare_parameter("lidar_topic", "/ouster/points")
@@ -247,9 +255,38 @@ class PurePursuit(Node):
         self._cv_bridge = CvBridge()
         self._depth_m = None
 
+        # Development feature: dormant by default; no model imports in this node.
+        self.declare_parameter("object_control_enabled", False)
+        self.declare_parameter("object_depth_verified", False)
+        self.declare_parameter("object_stop_distance_m", 0.0)
+        self.declare_parameter("object_stop_brake", 0.0)
+        self.declare_parameter("object_result_timeout_sec", 1.0)
+        self.object_control_enabled = self.get_parameter("object_control_enabled").value
+        distance = self.get_parameter("object_stop_distance_m").value
+        self.object_stop_brake = self.get_parameter("object_stop_brake").value
+        timeout = self.get_parameter("object_result_timeout_sec").value
+        if self.object_control_enabled:
+            if not (
+                self.get_parameter("object_depth_verified").value
+                and math.isfinite(distance)
+                and distance > 0
+                and math.isfinite(self.object_stop_brake)
+                and 0 < self.object_stop_brake <= 0.8
+                and math.isfinite(timeout)
+                and timeout > 0
+            ):
+                raise ValueError(
+                    "Object control requires verified depth, calibrated positive "
+                    "stop distance/brake, and a positive timeout"
+                )
+        self._object_stop = ObjectStop(distance, timeout)
+        self._object_brake_started = None
+        self.create_subscription(
+            String, "/gem/objects/detections", self._on_object_detections, 1
+        )
+
         # Latest camera-derived waypoints in vehicle frame (x forward, y left), near to far
-        self.path_points_x = np.array([])
-        self.path_points_y = np.array([])
+        self.waypoints = np.empty((0, 2), dtype=float)
         self.waypoint_pixels = []
 
         self.create_subscription(
@@ -411,7 +448,7 @@ class PurePursuit(Node):
         X_cam = (u - self.cx) * depth / self.fx
         # Y_cam = (v - self.cy) * depth / self.fy
 
-        x_veh = depth
+        x_veh = depth + self.offset
         y_veh = -X_cam
 
         return x_veh, y_veh
@@ -504,8 +541,7 @@ class PurePursuit(Node):
         return waypoints, pixels
 
     def _clear_waypoints(self):
-        self.path_points_x = np.array([])
-        self.path_points_y = np.array([])
+        self.waypoints = np.empty((0, 2), dtype=float)
         self.waypoint_pixels = []
 
     def _on_camera_image(self, msg):
@@ -528,7 +564,7 @@ class PurePursuit(Node):
             return
 
         desired_lane, frame = self._lane_keeper.lane_keeping(lane_det_results)
-        self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(frame))
+        self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(frame, encoding="bgr8"))
 
         waypoints, self.waypoint_pixels = self.desired_lane_to_waypoints(
             desired_lane, self._depth_m
@@ -538,8 +574,7 @@ class PurePursuit(Node):
             return
 
         wp = np.asarray(waypoints, dtype=float)
-        self.path_points_x = wp[:, 0]
-        self.path_points_y = wp[:, 1]
+        self.waypoints = wp
 
     def _on_depth_image(self, msg: Image):
         """Depth camera frames; stores clean 2D depth in meters and republishes as 32FC1."""
@@ -586,7 +621,6 @@ class PurePursuit(Node):
     def dist(self, p1, p2):
         return math.hypot(p1[0] - p2[0], p1[1] - p2[1])
 
-    # helper function for lidar obstacle detection
     def dist_3D(self, p1, p2):
         return math.sqrt(
             (p1[0] - p2[0]) ** 2 + (p1[1] - p2[1]) ** 2 + (p1[2] - p2[2]) ** 2
@@ -617,16 +651,6 @@ class PurePursuit(Node):
         # others
         return 2
 
-    # function to detect if the lidar sees something too close to the car
-    # Works as such:
-    # 1. Read lidar points into list
-    # 2. Loop through every lidar point,
-    #    a. count points closer than threshold but above cone height as pedestrian points
-    #    b. count points closer than threshold but below cone height as cone points
-    # 3. Interpret results:
-    #    a. If number of pedestrian points exceed threshold, return pedestrian detected
-    #    b. If number of cone points exceed threshold but number of pedestrian points does not, return cone detected
-    #    c. If neither count exceeds threshold, return both detections as false
     def detect_objects_and_cones(self, threshold=5.0):
 
         # Read lidar points into list
@@ -718,6 +742,46 @@ class PurePursuit(Node):
         pt.point.x = x
         pt.point.y = y
         self.target_point_pub.publish(pt)
+
+    def _on_object_detections(self, msg):
+        # Disabled mode leaves the original control path untouched.
+        if not self.object_control_enabled:
+            return
+        try:
+            payload = json.loads(msg.data)
+        except (ValueError, TypeError):
+            payload = {}
+        self._object_stop.update(
+            payload, time.monotonic(), self.get_clock().now().nanoseconds * 1e-9
+        )
+
+    def _apply_object_stop(self):
+        if not self.object_control_enabled:
+            return False
+        now = time.monotonic()
+        stop, reason = self._object_stop.check(now)
+        if not stop:
+            return False
+        if self._object_brake_started is None:
+            self._object_brake_started = now
+        self.pid_speed.reset()
+        self.kick_start_active = False
+        self.accel_cmd.command = 0.0
+        self.accel_pub.publish(self.accel_cmd)
+        # Retain the team's ramp duration. Never reduce an operator brake request.
+        automatic = self.object_stop_brake * min(
+            1.0, (now - self._object_brake_started) / max(0.01, self.ramp_duration)
+        )
+        self.brake_cmd.command = max(automatic, max(0.0, min(self.brake_value, 0.8)))
+        self.brake_pub.publish(self.brake_cmd)
+        self.steer_pub.publish(self.steer_cmd)
+        self.global_cmd.enable = True
+        self.global_pub.publish(self.global_cmd)
+        self.get_logger().warn(
+            f"Object stop latched: {reason}. Operator takeover and node restart required.",
+            throttle_duration_sec=1.0,
+        )
+        return True
 
     def control_loop(self):
         joy_enable = self.check_joystick_enable()
@@ -832,6 +896,9 @@ class PurePursuit(Node):
 
                 return
 
+            if self._apply_object_stop():
+                return
+
             # Shift to FORWARD if not already in drive (driver presses brake above 50%)
             if self.current_gear != 3:
                 self.get_logger().info(
@@ -842,7 +909,8 @@ class PurePursuit(Node):
                     self.gear_pub.publish(self.gear_cmd)
 
             # No lane this cycle: hold the last steering angle and slow to NO_LANE_SPEED
-            if self.path_points_x.size == 0:
+            waypoints = self.waypoints
+            if waypoints.shape[0] == 0:
                 self.get_logger().warn(
                     "No lane waypoints this cycle, holding course and slowing",
                     throttle_duration_sec=1.0,
@@ -869,8 +937,8 @@ class PurePursuit(Node):
 
             # Pure pursuit in vehicle frame: the car is at the origin with yaw 0,
             # so waypoints (x forward, y left, near to far) are used directly.
-            path_x = self.path_points_x
-            path_y = self.path_points_y
+            path_x = waypoints[:, 0]
+            path_y = waypoints[:, 1]
             wp_size = len(path_x)
             dists = np.hypot(path_x, path_y)
 
