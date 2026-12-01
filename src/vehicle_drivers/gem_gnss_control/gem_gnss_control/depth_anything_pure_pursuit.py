@@ -8,6 +8,8 @@
 #   within stop_distance of it.
 # Author: Zillur Rahman, Jiaming Zhang, Hang Cui, Dimitry
 # Date: 2026-09-03
+
+# new stop sign, my lidar, depth v2
 # ================================================================
 
 import os
@@ -662,7 +664,7 @@ class PurePursuit(Node):
         )
         self._lidar_msg = msg
         self.cone_detected, self.pedestrian_detected = self.detect_objects_and_cones(
-            5.0
+            3.0
         )
 
     def heading_to_yaw(self, heading):
