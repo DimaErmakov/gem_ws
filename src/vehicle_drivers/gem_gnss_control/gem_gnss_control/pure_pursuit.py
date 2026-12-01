@@ -456,7 +456,7 @@ class PurePursuit(Node):
         default_depth=2.0,
         min_depth=0.05,
         max_depth=None,
-        window_size=1,
+        window_size=5,
     ):
 
         if depth_image is None or getattr(depth_image, "ndim", 0) != 2:
@@ -558,8 +558,8 @@ class PurePursuit(Node):
             self._clear_waypoints()
             return
 
-        desired_lane, _ = self._lane_keeper.lane_keeping(lane_det_results)
-        self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(desired_lane))
+        desired_lane, frame = self._lane_keeper.lane_keeping(lane_det_results)
+        self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(frame))
 
         waypoints, self.waypoint_pixels = self.desired_lane_to_waypoints(
             desired_lane, self._depth_m
@@ -616,7 +616,6 @@ class PurePursuit(Node):
     def dist(self, p1, p2):
         return math.hypot(p1[0] - p2[0], p1[1] - p2[1])
 
-    # helper function for lidar obstacle detection
     def dist_3D(self, p1, p2):
         return math.sqrt(
             (p1[0] - p2[0]) ** 2 + (p1[1] - p2[1]) ** 2 + (p1[2] - p2[2]) ** 2

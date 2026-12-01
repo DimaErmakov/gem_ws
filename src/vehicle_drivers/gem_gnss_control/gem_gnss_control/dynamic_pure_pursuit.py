@@ -424,7 +424,7 @@ class PurePursuit(Node):
         default_depth=2.0,
         min_depth=0.05,
         max_depth=None,
-        window_size=1,
+        window_size=5,
     ):
 
         if depth_image is None or getattr(depth_image, "ndim", 0) != 2:
@@ -527,8 +527,8 @@ class PurePursuit(Node):
             self._clear_waypoints()
             return
 
-        desired_lane, _ = self._lane_keeper.lane_keeping(lane_det_results)
-        self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(desired_lane))
+        desired_lane, frame = self._lane_keeper.lane_keeping(lane_det_results)
+        self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(frame))
 
         waypoints, self.waypoint_pixels = self.desired_lane_to_waypoints(
             desired_lane, self._depth_m
