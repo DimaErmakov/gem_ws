@@ -340,7 +340,6 @@ class PurePursuit(Node):
 
         # Initialize
         self.cone_detected = False
-        self.pedestrian_detected = False
 
         # GPS state: used only for the start point and the finish check
         self.lat = 0.0
@@ -592,8 +591,8 @@ class PurePursuit(Node):
         #     throttle_duration_sec=2.0,
         # )
         self._lidar_msg = msg
-        self.cone_detected, self.pedestrian_detected = self.detect_objects_and_cones(
-            3.0
+        self.cone_detected = self.detect_cone(
+            6.0
         )
 
     def dist_3D(self, p1, p2):
@@ -626,75 +625,35 @@ class PurePursuit(Node):
         # others
         return 2
 
-    def detect_objects_and_cones(self, threshold=5.0):
-        # return False, False
-        # TODO try to vectorize
+    def detect_cone(self, threshold=5.0):
+        # read points from lidar message into numpy array
+        points = point_cloud2.read_points_numpy(
+            self._lidar_msg,
+            field_names=("x", "y", "z"),
+            skip_nans=True,
+        )
+        xyz = np.asarray(points, dtype=np.float32).reshape(-1, 3)
 
-        # Read lidar points into list
-        points = point_cloud2.read_points(
-            self._lidar_msg, field_names=("x", "y", "z"), skip_nans=True
+        # Create a binary mask of points that correlate to a cone
+        x, y, z = xyz.T
+        in_zone = (
+            (x < -1)       # in front of car past camera mounts
+            & (y > -1.5)   # within lane width
+            & (y < 1.5)    # within lane width
+            & (z <= self.height_of_cones_threshold - 2.2)  # below cone height
+            & (z > -2.2)   # above ground
+            & (x**2 + y**2 + z**2 < threshold**2)  # distance to point is within threshold
         )
 
-        # Initialize counters and flags
-        points_in_zone = 0
-        pedestrian_point_count = 0
-        cone_point_count = 0
-        pedestrian_count_threshold = 20
-        cone_count_threshold = 20
-        obj_detected = False
-        pedestrian_detected = False
-        cone_detected = False
+        # Count how many cone points were detected
+        cone_point_count = np.count_nonzero(in_zone)
 
-        # loop through every lidar point
-        for point in points:
-            # front of car, between lanes, within distance threshold, above cone height
-            if (
-                point[0] < -1
-                and -1.5 < point[1] < 1.5
-                and point[2] > self.height_of_cones_threshold - 2.2
-                and self.dist_3D(point, (0, 0, 0)) < threshold
-            ):
-                if not obj_detected:
-                    print("First object detected at point:", point)
-                    self.get_logger().info(f"First object detected at point: {point}")
-                    obj_detected = True
-
-                pedestrian_point_count += 1
-                points_in_zone += 1
-
-            # front of car, between lanes, within distance threshold, below cone height
-            if (
-                point[0] < -1
-                and -1.5 < point[1] < 1.5
-                and point[2] <= self.height_of_cones_threshold - 2.2
-                and self.dist_3D(point, (0, 0, 0)) < threshold
-            ):
-                if not obj_detected:
-                    print("First object detected at point:", point)
-                    self.get_logger().info(f"First object detected at point: {point}")
-                    obj_detected = True
-
-                cone_point_count += 1
-                points_in_zone += 1
-
-        # print total number of detected obstacle points
-        print("Number of points in detection zone:", points_in_zone)
-
-        # print total number of detected pedestrian points if pedestrian point threshold was met
-        if pedestrian_point_count > pedestrian_count_threshold:
-            print("Pedestrian detected with", pedestrian_point_count, "points")
-            self.get_logger().info(
-                f"Pedestrian detected with {pedestrian_point_count} points"
-            )
-            pedestrian_detected = True
-
-        # otherwise print total number of detected cone points if cone point threshold was met
-        elif cone_point_count > cone_count_threshold:
+        # If the count exceeds the threshold, cone was detected
+        if cone_point_count > 20:
             print("Cone detected with", cone_point_count, "points")
-            self.get_logger().info(f"Cone detected with {cone_point_count} points")
-            cone_detected = True
-
-        return cone_detected, pedestrian_detected
+                self.get_logger().info(f"Cone detected with {cone_point_count} points")
+        return cone_point_count > 20
+        
 
     def publish_target_point(self, x, y):
         pt = PointStamped()
@@ -718,14 +677,25 @@ class PurePursuit(Node):
         )
 
     def _apply_object_stop(self):
+        # if object control is disabled, do nothing
         if not self.object_control_enabled:
             return False
+        
         now = time.monotonic()
+
+        # Check whether there is a pedestrian or stop sign
         stop, reason = self._object_stop.check(now)
-        if not stop:
+
+        # if no reason to stop, reset the brake start time and return False to continue normal operation 
+        if not stop and not self.cone_detected:
+            self._object_brake_started = None
             return False
+        
+        # mark the time the brakes started
         if self._object_brake_started is None:
             self._object_brake_started = now
+        
+
         self.pid_speed.reset()
         self.kick_start_active = False
         self.accel_cmd.command = 0.0
@@ -739,10 +709,6 @@ class PurePursuit(Node):
         self.steer_pub.publish(self.steer_cmd)
         self.global_cmd.enable = True
         self.global_pub.publish(self.global_cmd)
-        self.get_logger().warn(
-            f"Object stop latched: {reason}. Operator takeover and node restart required.",
-            throttle_duration_sec=1.0,
-        )
         return True
 
     def control_loop(self):
@@ -963,14 +929,12 @@ class PurePursuit(Node):
                 self.kick_start_active = False
                 throttle_cmd = pid_throttle_cmd
 
-            # If an obstacle is detected, apply brakes, otherwise use PID throttle command
-            if self.cone_detected or self.pedestrian_detected:
-                self.get_logger().info(
-                    f"Obstacle detected! Slowing down.",
+            # If a pedestrian or cone is detected, override the throttle command to 0.0 and apply brakes
+            if self.apply_object_stop():
+                self.get_logger().warn(
+                    "Obstacle or stop sign detected! Slowing down.",
                     throttle_duration_sec=1.0,
                 )
-                self.accel_cmd.command = 0.0
-                self.brake_cmd.command = self.max_stop_brake
             else:
                 self.accel_cmd.command = throttle_cmd
                 self.brake_cmd.command = max(0.0, min(self.brake_value, 0.8))

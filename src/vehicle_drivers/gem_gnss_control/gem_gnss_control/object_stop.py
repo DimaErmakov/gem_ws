@@ -1,4 +1,3 @@
-"""Conservative development stop latch; no automatic resume."""
 import math
 
 
@@ -13,11 +12,12 @@ class ObjectStop:
         self.latched = False
 
     def update(self, payload, received, source_now):
-        if self.latched:
-            return
         try:
+            # check if the message is valid
             if not isinstance(payload, dict):
                 raise ValueError("invalid payload")
+            
+            # check for errors in the payload
             stamp = payload['source_stamp']
             source = float(stamp['sec']) + float(stamp['nanosec']) * 1e-9
             if not math.isfinite(source) or source <= 0 or not 0 <= source_now - source <= self.timeout:
@@ -26,9 +26,13 @@ class ObjectStop:
                 raise ValueError('duplicate or out-of-order result')
             if payload['status'] != 'ok' or payload.get('depth_status') != 'available':
                 raise ValueError('detector or depth unavailable')
+
+            # check for errors in the detections
             detections = payload['detections']
             if not isinstance(detections, list):
                 raise ValueError('invalid detections')
+
+            # determine what was detected
             reason = None
             for detection in detections:
                 if detection['class_name'] not in ('person', 'stop_sign'):
@@ -45,8 +49,7 @@ class ObjectStop:
             self.last_received = received
             self.last_stamp = source
             self.reason = reason or 'clear'
-            if reason:
-                self.latched = True
+            self.latched = reason is not None
         except (KeyError, TypeError, ValueError, OverflowError):
             self.reason = 'invalid_or_unavailable_perception'
             self.latched = True
