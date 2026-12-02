@@ -37,10 +37,12 @@ from pacmod2_msgs.msg import (
 )
 
 from sensor_msgs.msg import Image, NavSatFix, PointCloud2
-from septentrio_gnss_driver.msg import INSNavGeod
+
+# from septentrio_gnss_driver.msg import INSNavGeod
 from nav_msgs.msg import Odometry
 from geometry_msgs.msg import PointStamped
-import torch
+
+# import torch
 from cv_bridge import CvBridge
 from sensor_msgs_py import point_cloud2
 import sys
@@ -113,10 +115,6 @@ class OnlineFilter:
     def get_data(self, data):
         filted, self.z = signal.lfilter(self.b, self.a, [data], zi=self.z)
         return filted[0]
-
-
-def quaternion_from_yaw(yaw):
-    return (0.0, 0.0, math.sin(yaw / 2.0), math.cos(yaw / 2.0))
 
 
 class PurePursuit(Node):
@@ -211,19 +209,12 @@ class PurePursuit(Node):
         self.height_of_cones_threshold = self.get_parameter(
             "height_of_cones_threshold"
         ).value
-        # if the lidar is mounted 0.5 meters above the ground, ground_z would be -0.5 TODO
-        self.declare_parameter("ground_z", -2.2)
-        self.ground_z = self.get_parameter("ground_z").value
-        self.declare_parameter("object_min_height", 0.15)
-        self.object_min_height = self.get_parameter("object_min_height").value
+
         self.declare_parameter("camera_topic", "/oak/rgb/image_raw")
         self.camera_topic = self.get_parameter("camera_topic").value
         self.declare_parameter("lidar_topic", "/ouster/points")
         self.lidar_topic = self.get_parameter("lidar_topic").value
-        # self.declare_parameter("camera_info_topic", "/oak/rgb/camera_info")
-        # self.camera_info_topic = self.get_parameter("camera_info_topic").value
 
-        # TODO
         self.declare_parameter("depth_camera_topic", "/oak/stereo/image_raw")
         self.depth_camera_topic = self.get_parameter("depth_camera_topic").value
 
@@ -280,7 +271,7 @@ class PurePursuit(Node):
 
         # Latest camera-derived waypoints in vehicle frame (x forward, y left), near to far
         self.waypoints = np.empty((0, 2), dtype=float)
-        self.waypoint_pixels = []
+        # self.waypoint_pixels = []
 
         self.create_subscription(
             Image, self.depth_camera_topic, self._on_depth_image, 10
@@ -291,7 +282,7 @@ class PurePursuit(Node):
 
         # Subscriptions
         self.create_subscription(NavSatFix, "/navsatfix", self.gnss_callback, 10)
-        self.create_subscription(INSNavGeod, "/insnavgeod", self.ins_callback, 10)
+        # self.create_subscription(INSNavGeod, "/insnavgeod", self.ins_callback, 10)
         self.create_subscription(Bool, "/pacmod/enabled", self.enable_callback, 10)
         self.create_subscription(
             VehicleSpeedRpt, "/pacmod/vehicle_speed_rpt", self.speed_callback, 10
@@ -362,7 +353,7 @@ class PurePursuit(Node):
         self.required_laps = 2
         self.completed_laps = 0
 
-        self.heading = 0.0
+        # self.heading = 0.0
         self.speed = 0.0
         self.gem_enable = False
         self.pacmod_enable = False
@@ -373,7 +364,7 @@ class PurePursuit(Node):
         self.max_stop_brake = 0.7
         self.kick_start_active = False
         self.kick_start_end_time = 0.0
-        self._dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        # self._dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         self.timer = self.create_timer(1.0 / self.rate_hz, self.control_loop)
 
@@ -395,8 +386,8 @@ class PurePursuit(Node):
                 f"Start point recorded: lat {self.start_lat:.7f}, lon {self.start_lon:.7f}"
             )
 
-    def ins_callback(self, msg):
-        self.heading = msg.heading
+    # def ins_callback(self, msg):
+    #     self.heading = msg.heading
 
     def dist_to_start(self):
         """Distance in meters from the current GPS fix to the recorded start point."""
@@ -442,8 +433,10 @@ class PurePursuit(Node):
     def pixel_to_vehicle_frame(self, u, v, depth):
         X_cam = (u - self.cx) * depth / self.fx
         # Y_cam = (v - self.cy) * depth / self.fy
+        # TODO
+        # x_veh = depth + self.offset
+        x_veh = depth
 
-        x_veh = depth + self.offset
         y_veh = -X_cam
 
         return x_veh, y_veh
@@ -537,7 +530,7 @@ class PurePursuit(Node):
 
     def _clear_waypoints(self):
         self.waypoints = np.empty((0, 2), dtype=float)
-        self.waypoint_pixels = []
+        # self.waypoint_pixels = []
 
     def _on_camera_image(self, msg):
         """Front camera frame -> lane detection -> vehicle-frame waypoints."""
@@ -557,9 +550,10 @@ class PurePursuit(Node):
         desired_lane, frame = self._lane_keeper.lane_keeping(lane_det_results)
         self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(frame, encoding="bgr8"))
 
-        waypoints, self.waypoint_pixels = self.desired_lane_to_waypoints(
-            desired_lane, self._depth_m
-        )
+        # waypoints, self.waypoint_pixels = self.desired_lane_to_waypoints(
+        #     desired_lane, self._depth_m
+        # )
+        waypoints, _ = self.desired_lane_to_waypoints(desired_lane, self._depth_m)
         if not waypoints:
             self._clear_waypoints()
             return
@@ -602,12 +596,6 @@ class PurePursuit(Node):
             3.0
         )
 
-    def heading_to_yaw(self, heading):
-        return np.radians(90 - heading) if heading < 270 else np.radians(450 - heading)
-
-    def dist(self, p1, p2):
-        return math.hypot(p1[0] - p2[0], p1[1] - p2[1])
-
     def dist_3D(self, p1, p2):
         return math.sqrt(
             (p1[0] - p2[0]) ** 2 + (p1[1] - p2[1]) ** 2 + (p1[2] - p2[2]) ** 2
@@ -640,6 +628,7 @@ class PurePursuit(Node):
 
     def detect_objects_and_cones(self, threshold=5.0):
         # return False, False
+        # TODO try to vectorize
 
         # Read lidar points into list
         points = point_cloud2.read_points(
@@ -707,21 +696,6 @@ class PurePursuit(Node):
 
         return cone_detected, pedestrian_detected
 
-    def publish_local_odom(self, x, y, yaw):
-        odom = Odometry()
-        odom.header.stamp = self.get_clock().now().to_msg()
-        odom.header.frame_id = "map"
-        odom.child_frame_id = "base_link"
-        odom.pose.pose.position.x = x
-        odom.pose.pose.position.y = y
-        qx, qy, qz, qw = quaternion_from_yaw(yaw)
-        odom.pose.pose.orientation.x = qx
-        odom.pose.pose.orientation.y = qy
-        odom.pose.pose.orientation.z = qz
-        odom.pose.pose.orientation.w = qw
-        odom.twist.twist.linear.x = self.speed
-        self.local_odom_pub.publish(odom)
-
     def publish_target_point(self, x, y):
         pt = PointStamped()
         pt.header.stamp = self.get_clock().now().to_msg()
@@ -773,10 +747,6 @@ class PurePursuit(Node):
 
     def control_loop(self):
         joy_enable = self.check_joystick_enable()
-
-        # curr_x, curr_y, curr_yaw = self.get_gem_state()
-
-        # self.publish_local_odom(curr_x, curr_y, curr_yaw)
 
         if joy_enable == 1 and not self.pacmod_enable:
             # joystick enable when vehicle disabled
