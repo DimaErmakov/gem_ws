@@ -46,19 +46,11 @@ from sensor_msgs_py import point_cloud2
 import sys
 import logging
 
-# LaneDetection_DIR = (
-#     "/home/dermakov/Documents/fa26_ece484_mp1_team_cobbledtogether_group_52/"
-#     "LaneAssist/src/LaneDetection"
-# )
 LaneDetection_DIR = "/home/gem/gem_ws_gem_or_death/" "LaneAssist/src/LaneDetection"
 if LaneDetection_DIR not in sys.path:
     sys.path.append(LaneDetection_DIR)
 from detect import LaneDetection
 
-# LaneKeeping_DIR = (
-#     "/home/dermakov/Documents/fa26_ece484_mp1_team_cobbledtogether_group_52/"
-#     "LaneAssist/src/LaneKeeping"
-# )
 LaneKeeping_DIR = "/home/gem/gem_ws_gem_or_death/" "LaneAssist/src/LaneKeeping"
 if LaneKeeping_DIR not in sys.path:
     sys.path.append(LaneKeeping_DIR)
@@ -367,6 +359,8 @@ class PurePursuit(Node):
         self.start_recorded = False
         self.left_start_zone = False
         self.finished = False
+        self.required_laps = 2
+        self.completed_laps = 0
 
         self.heading = 0.0
         self.speed = 0.0
@@ -821,32 +815,41 @@ class PurePursuit(Node):
             if self.finished:
                 return
 
-            # GPS finish check: arm after leaving the start zone, then stop near start
+            # GPS finish check: arm after leaving the start zone, count a lap
+            # each time the car returns near the start, stop after required_laps
             dist_to_start = self.dist_to_start()
             if dist_to_start is not None and not self.left_start_zone:
                 if dist_to_start > START_ZONE_RADIUS:
                     self.left_start_zone = True
                     self.get_logger().info(
-                        f"Left start zone ({dist_to_start:.2f}m). Finish armed."
+                        f"Left start zone ({dist_to_start:.2f}m). Lap {self.completed_laps + 1} armed."
                     )
+
             at_start = (
                 self.left_start_zone
                 and dist_to_start is not None
                 and dist_to_start <= self.stop_dist_threshold
             )
 
-            # Trigger stopping sequence at the start point or if already stopping
-            if at_start or self.is_stopping:
-                now_sec = self.get_clock().now().nanoseconds * 1e-9
-
-                # First iteration entering stop state
-                if not self.is_stopping:
+            if at_start and not self.is_stopping:
+                self.completed_laps += 1
+                self.left_start_zone = (
+                    False  # re-arm only after leaving the start zone again
+                )
+                self.get_logger().info(
+                    f"Completed lap {self.completed_laps}/{self.required_laps}."
+                )
+                if self.completed_laps >= self.required_laps:
                     self.is_stopping = True
-                    self.stop_start_time = now_sec
+                    self.stop_start_time = self.get_clock().now().nanoseconds * 1e-9
                     self.pid_speed.reset()
                     self.get_logger().warn(
-                        f"Start point reached ({dist_to_start:.2f}m). Initiating smooth braking sequence..."
+                        f"Completed {self.required_laps} laps. Initiating smooth braking sequence..."
                     )
+
+            # Braking sequence runs only once the final lap is done
+            if self.is_stopping:
+                now_sec = self.get_clock().now().nanoseconds * 1e-9
 
                 # Elapsed time since stopping triggered
                 elapsed = now_sec - self.stop_start_time
