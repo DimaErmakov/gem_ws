@@ -167,7 +167,7 @@ class PurePursuit(Node):
         self.kick_start_speed_threshold = self.get_parameter(
             "kick_start_speed_threshold"
         ).value
-
+        # TODO
         self.desired_speed = min(
             5.0, self.get_parameter("desired_speed").value
         )  # desired speed capped at 5 m/s
@@ -558,7 +558,7 @@ class PurePursuit(Node):
         image = self._cv_bridge.imgmsg_to_cv2(msg, "bgr8")
 
         lane_det_results = self._lane_detector.lanes_detection(image)
-        lane_det_results["trust_left"] = False
+        lane_det_results["trust_left"] = False  # TODO
         if lane_det_results is None:
             self._lane_lost()
             return
