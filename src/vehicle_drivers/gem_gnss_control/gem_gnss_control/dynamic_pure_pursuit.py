@@ -6,8 +6,7 @@
 #   record the start point and to finish once the vehicle is back
 #   within stop_distance of it.
 # Author: Zillur Rahman, Jiaming Zhang, Hang Cui, Dimitry
-# Date: 2026-09-03
-# aiden's lidar and upgraded stop sign
+# Date: 2026/12/01
 # ================================================================
 
 import os
@@ -37,28 +36,22 @@ from pacmod2_msgs.msg import (
 )
 
 from sensor_msgs.msg import Image, NavSatFix, PointCloud2
-from septentrio_gnss_driver.msg import INSNavGeod
+
+# from septentrio_gnss_driver.msg import INSNavGeod
 from nav_msgs.msg import Odometry
 from geometry_msgs.msg import PointStamped
-import torch
+
+# import torch
 from cv_bridge import CvBridge
 from sensor_msgs_py import point_cloud2
 import sys
 import logging
 
-# LaneDetection_DIR = (
-#     "/home/dermakov/Documents/fa26_ece484_mp1_team_cobbledtogether_group_52/"
-#     "LaneAssist/src/LaneDetection"
-# )
 LaneDetection_DIR = "/home/gem/gem_ws_gem_or_death/" "LaneAssist/src/LaneDetection"
 if LaneDetection_DIR not in sys.path:
     sys.path.append(LaneDetection_DIR)
 from detect import LaneDetection
 
-# LaneKeeping_DIR = (
-#     "/home/dermakov/Documents/fa26_ece484_mp1_team_cobbledtogether_group_52/"
-#     "LaneAssist/src/LaneKeeping"
-# )
 LaneKeeping_DIR = "/home/gem/gem_ws_gem_or_death/" "LaneAssist/src/LaneKeeping"
 if LaneKeeping_DIR not in sys.path:
     sys.path.append(LaneKeeping_DIR)
@@ -121,10 +114,6 @@ class OnlineFilter:
     def get_data(self, data):
         filted, self.z = signal.lfilter(self.b, self.a, [data], zi=self.z)
         return filted[0]
-
-
-def quaternion_from_yaw(yaw):
-    return (0.0, 0.0, math.sin(yaw / 2.0), math.cos(yaw / 2.0))
 
 
 class PurePursuit(Node):
@@ -219,26 +208,19 @@ class PurePursuit(Node):
         self.height_of_cones_threshold = self.get_parameter(
             "height_of_cones_threshold"
         ).value
-        # if the lidar is mounted 0.5 meters above the ground, ground_z would be -0.5 TODO
-        self.declare_parameter("ground_z", -1.5)
-        self.ground_z = self.get_parameter("ground_z").value
-        self.declare_parameter("object_min_height", 0.15)
-        self.object_min_height = self.get_parameter("object_min_height").value
+
         self.declare_parameter("camera_topic", "/oak/rgb/image_raw")
         self.camera_topic = self.get_parameter("camera_topic").value
         self.declare_parameter("lidar_topic", "/ouster/points")
         self.lidar_topic = self.get_parameter("lidar_topic").value
-        # self.declare_parameter("camera_info_topic", "/oak/rgb/camera_info")
-        # self.camera_info_topic = self.get_parameter("camera_info_topic").value
 
-        # TODO
         self.declare_parameter("depth_camera_topic", "/oak/stereo/image_raw")
         self.depth_camera_topic = self.get_parameter("depth_camera_topic").value
 
-        self.declare_parameter("depth_output_topic", "/depth_image_output_ADD")
+        self.declare_parameter("depth_output_topic", "/ADD_depth_image_output")
         self.depth_output_topic = self.get_parameter("depth_output_topic").value
 
-        self.declare_parameter("lane_fit_topic", "/lane_fit_topic_ADD")
+        self.declare_parameter("lane_fit_topic", "/ADD_lane_fit_topic")
         self.lane_fit_topic = self.get_parameter("lane_fit_topic").value
 
         # Lane detection and keeping are created once here, not per frame
@@ -288,7 +270,7 @@ class PurePursuit(Node):
 
         # Latest camera-derived waypoints in vehicle frame (x forward, y left), near to far
         self.waypoints = np.empty((0, 2), dtype=float)
-        self.waypoint_pixels = []
+        # self.waypoint_pixels = []
 
         self.create_subscription(
             Image, self.depth_camera_topic, self._on_depth_image, 10
@@ -299,7 +281,7 @@ class PurePursuit(Node):
 
         # Subscriptions
         self.create_subscription(NavSatFix, "/navsatfix", self.gnss_callback, 10)
-        self.create_subscription(INSNavGeod, "/insnavgeod", self.ins_callback, 10)
+        # self.create_subscription(INSNavGeod, "/insnavgeod", self.ins_callback, 10)
         self.create_subscription(Bool, "/pacmod/enabled", self.enable_callback, 10)
         self.create_subscription(
             VehicleSpeedRpt, "/pacmod/vehicle_speed_rpt", self.speed_callback, 10
@@ -324,9 +306,6 @@ class PurePursuit(Node):
         self.create_subscription(
             PointCloud2, self.lidar_topic, self._on_lidar_points, 10
         )
-        # self.create_subscription(
-        #     CameraInfo, self.camera_info_topic, self._on_camera_info, 10
-        # )
 
         # Publishers
         self.global_pub = self.create_publisher(GlobalCmd, "/pacmod/global_cmd", 10)
@@ -357,7 +336,6 @@ class PurePursuit(Node):
 
         # Initialize
         self.cone_detected = False
-        self.pedestrian_detected = False
 
         # GPS state: used only for the start point and the finish check
         self.lat = 0.0
@@ -367,8 +345,10 @@ class PurePursuit(Node):
         self.start_recorded = False
         self.left_start_zone = False
         self.finished = False
+        self.required_laps = 2
+        self.completed_laps = 0
 
-        self.heading = 0.0
+        # self.heading = 0.0
         self.speed = 0.0
         self.gem_enable = False
         self.pacmod_enable = False
@@ -379,7 +359,7 @@ class PurePursuit(Node):
         self.max_stop_brake = 0.7
         self.kick_start_active = False
         self.kick_start_end_time = 0.0
-        self._dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        # self._dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         self.timer = self.create_timer(1.0 / self.rate_hz, self.control_loop)
 
@@ -401,8 +381,8 @@ class PurePursuit(Node):
                 f"Start point recorded: lat {self.start_lat:.7f}, lon {self.start_lon:.7f}"
             )
 
-    def ins_callback(self, msg):
-        self.heading = msg.heading
+    # def ins_callback(self, msg):
+    #     self.heading = msg.heading
 
     def dist_to_start(self):
         """Distance in meters from the current GPS fix to the recorded start point."""
@@ -448,8 +428,10 @@ class PurePursuit(Node):
     def pixel_to_vehicle_frame(self, u, v, depth):
         X_cam = (u - self.cx) * depth / self.fx
         # Y_cam = (v - self.cy) * depth / self.fy
+        # TODO
+        # x_veh = depth + self.offset
+        x_veh = depth
 
-        x_veh = depth + self.offset
         y_veh = -X_cam
 
         return x_veh, y_veh
@@ -543,17 +525,16 @@ class PurePursuit(Node):
 
     def _clear_waypoints(self):
         self.waypoints = np.empty((0, 2), dtype=float)
-        self.waypoint_pixels = []
+        # self.waypoint_pixels = []
 
     def _on_camera_image(self, msg):
         """Front camera frame -> lane detection -> vehicle-frame waypoints."""
-        self.get_logger().info(
-            f"Received RGB image | Width: {msg.width}, Height: {msg.height}",
-            throttle_duration_sec=2.0,
-        )
 
-        # Wait for depth before generating waypoints
+        self._in_turn = True
+
+        # Missing depth is not a lane failure, so don't count it
         if self._depth_m is None:
+            self.cone_detected = False
             self._clear_waypoints()
             return
 
@@ -561,28 +542,28 @@ class PurePursuit(Node):
 
         lane_det_results = self._lane_detector.lanes_detection(image)
         if lane_det_results is None:
-            self._clear_waypoints()
+            self.cone_detected = False
+            self._lane_lost()
             return
+
+        self._in_turn = lane_det_results.get("in_turn", True)
+        if self._in_turn:
+            self.cone_detected = False
+        lane_det_results = self._right_lane_only_if_straight(lane_det_results)
 
         desired_lane, frame = self._lane_keeper.lane_keeping(lane_det_results)
         self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(frame, encoding="bgr8"))
 
-        waypoints, self.waypoint_pixels = self.desired_lane_to_waypoints(
-            desired_lane, self._depth_m
-        )
+        waypoints, _ = self.desired_lane_to_waypoints(desired_lane, self._depth_m)
         if not waypoints:
             self._clear_waypoints()
             return
 
-        wp = np.asarray(waypoints, dtype=float)
-        self.waypoints = wp
+        self.no_lane_frames = 0  # lane is back, reset the counter
+        self.waypoints = np.asarray(waypoints, dtype=float)
 
     def _on_depth_image(self, msg: Image):
         """Depth camera frames; stores clean 2D depth in meters and republishes as 32FC1."""
-        self.get_logger().info(
-            f"Received depth image | Encoding: {msg.encoding}",
-            throttle_duration_sec=2.0,
-        )
 
         if msg.encoding == "16UC1":
             raw = self._cv_bridge.imgmsg_to_cv2(msg, desired_encoding="16UC1")
@@ -607,20 +588,15 @@ class PurePursuit(Node):
 
     def _on_lidar_points(self, msg):
         """Callback for 3D LiDAR point cloud data."""
-        self.get_logger().info(
-            f"Received PointCloud2 | Frame ID: {msg.header.frame_id}, Points: {len(msg.data)} bytes",
-            throttle_duration_sec=2.0,
-        )
+        # self.get_logger().info(
+        #     f"Received PointCloud2 | Frame ID: {msg.header.frame_id}, Points: {len(msg.data)} bytes",
+        #     throttle_duration_sec=2.0,
+        # )
         self._lidar_msg = msg
-        self.cone_detected, self.pedestrian_detected = self.detect_objects_and_cones(
-            3.0
-        )
-
-    def heading_to_yaw(self, heading):
-        return np.radians(90 - heading) if heading < 270 else np.radians(450 - heading)
-
-    def dist(self, p1, p2):
-        return math.hypot(p1[0] - p2[0], p1[1] - p2[1])
+        if not self._in_turn:
+            self.cone_detected = self.detect_cone(6.0)
+        else:
+            self.cone_detected = False
 
     def dist_3D(self, p1, p2):
         return math.sqrt(
@@ -652,88 +628,35 @@ class PurePursuit(Node):
         # others
         return 2
 
-    def detect_objects_and_cones(self, threshold=5.0):
+    def detect_cone(self, threshold=5.0):
+        # read points from lidar message into numpy array
+        points = point_cloud2.read_points_numpy(
+            self._lidar_msg,
+            field_names=("x", "y", "z"),
+            skip_nans=True,
+        )
+        xyz = np.asarray(points, dtype=np.float32).reshape(-1, 3)
 
-        # Read lidar points into list
-        points = point_cloud2.read_points_list(
-            self._lidar_msg, field_names=("x", "y", "z")
+        # Create a binary mask of points that correlate to a cone
+        x, y, z = xyz.T
+        in_zone = (
+            (x < -1)  # in front of car past camera mounts
+            & (y > -1.5)  # within lane width
+            & (y < 1.5)  # within lane width
+            & (z <= self.height_of_cones_threshold - 2.2)  # below cone height
+            & (z > -2.2)  # above ground
+            & (
+                x**2 + y**2 + z**2 < threshold**2
+            )  # distance to point is within threshold
         )
 
-        # Initialize counters and flags
-        points_in_zone = 0
-        pedestrian_point_count = 0
-        cone_point_count = 0
-        pedestrian_count_threshold = 20
-        cone_count_threshold = 20
-        obj_detected = False
-        pedestrian_detected = False
-        cone_detected = False
+        # Count how many cone points were detected
+        cone_point_count = np.count_nonzero(in_zone)
 
-        # loop through every lidar point
-        for point in points:
-            # front of car, between lanes, within distance threshold, above cone height
-            if (
-                point[0] > 0
-                and -1.5 < point[1] < 1.5
-                and point[2] > self.height_of_cones_threshold
-                and self.dist_3D(point, (0, 0, 0)) < threshold
-            ):
-                if not obj_detected:
-                    print("First object detected at point:", point)
-                    self.get_logger().info(f"First object detected at point: {point}")
-                    obj_detected = True
-
-                pedestrian_point_count += 1
-                points_in_zone += 1
-
-            # front of car, between lanes, within distance threshold, below cone height
-            if (
-                point[0] > 0
-                and -1.5 < point[1] < 1.5
-                and point[2] <= self.height_of_cones_threshold
-                and self.dist_3D(point, (0, 0, 0)) < threshold
-            ):
-                if not obj_detected:
-                    print("First object detected at point:", point)
-                    self.get_logger().info(f"First object detected at point: {point}")
-                    obj_detected = True
-
-                cone_point_count += 1
-                points_in_zone += 1
-
-        # print total number of detected obstacle points
-        print("Number of points in detection zone:", points_in_zone)
-
-        # print total number of detected pedestrian points if pedestrian point threshold was met
-        if pedestrian_point_count > pedestrian_count_threshold:
-            print("Pedestrian detected with", pedestrian_point_count, "points")
-            self.get_logger().info(
-                f"Pedestrian detected with {pedestrian_point_count} points"
-            )
-            pedestrian_detected = True
-
-        # otherwise print total number of detected cone points if cone point threshold was met
-        elif cone_point_count > cone_count_threshold:
-            print("Cone detected with", cone_point_count, "points")
+        # If the count exceeds the threshold, cone was detected
+        if cone_point_count > 20:
             self.get_logger().info(f"Cone detected with {cone_point_count} points")
-            cone_detected = True
-
-        return cone_detected, pedestrian_detected
-
-    def publish_local_odom(self, x, y, yaw):
-        odom = Odometry()
-        odom.header.stamp = self.get_clock().now().to_msg()
-        odom.header.frame_id = "map"
-        odom.child_frame_id = "base_link"
-        odom.pose.pose.position.x = x
-        odom.pose.pose.position.y = y
-        qx, qy, qz, qw = quaternion_from_yaw(yaw)
-        odom.pose.pose.orientation.x = qx
-        odom.pose.pose.orientation.y = qy
-        odom.pose.pose.orientation.z = qz
-        odom.pose.pose.orientation.w = qw
-        odom.twist.twist.linear.x = self.speed
-        self.local_odom_pub.publish(odom)
+        return cone_point_count > 20
 
     def publish_target_point(self, x, y):
         pt = PointStamped()
@@ -757,14 +680,24 @@ class PurePursuit(Node):
         )
 
     def _apply_object_stop(self):
+        # if object control is disabled, do nothing
         if not self.object_control_enabled:
             return False
+
         now = time.monotonic()
+
+        # Check whether there is a pedestrian or stop sign
         stop, reason = self._object_stop.check(now)
-        if not stop:
+
+        # if no reason to stop, reset the brake start time and return False to continue normal operation
+        if not stop and not self.cone_detected:
+            self._object_brake_started = None
             return False
+
+        # mark the time the brakes started
         if self._object_brake_started is None:
             self._object_brake_started = now
+
         self.pid_speed.reset()
         self.kick_start_active = False
         self.accel_cmd.command = 0.0
@@ -778,18 +711,10 @@ class PurePursuit(Node):
         self.steer_pub.publish(self.steer_cmd)
         self.global_cmd.enable = True
         self.global_pub.publish(self.global_cmd)
-        self.get_logger().warn(
-            f"Object stop latched: {reason}. Operator takeover and node restart required.",
-            throttle_duration_sec=1.0,
-        )
         return True
 
     def control_loop(self):
         joy_enable = self.check_joystick_enable()
-
-        # curr_x, curr_y, curr_yaw = self.get_gem_state()
-
-        # self.publish_local_odom(curr_x, curr_y, curr_yaw)
 
         if joy_enable == 1 and not self.pacmod_enable:
             # joystick enable when vehicle disabled
@@ -828,32 +753,41 @@ class PurePursuit(Node):
             if self.finished:
                 return
 
-            # GPS finish check: arm after leaving the start zone, then stop near start
+            # GPS finish check: arm after leaving the start zone, count a lap
+            # each time the car returns near the start, stop after required_laps
             dist_to_start = self.dist_to_start()
             if dist_to_start is not None and not self.left_start_zone:
                 if dist_to_start > START_ZONE_RADIUS:
                     self.left_start_zone = True
                     self.get_logger().info(
-                        f"Left start zone ({dist_to_start:.2f}m). Finish armed."
+                        f"Left start zone ({dist_to_start:.2f}m). Lap {self.completed_laps + 1} armed."
                     )
+
             at_start = (
                 self.left_start_zone
                 and dist_to_start is not None
                 and dist_to_start <= self.stop_dist_threshold
             )
 
-            # Trigger stopping sequence at the start point or if already stopping
-            if at_start or self.is_stopping:
-                now_sec = self.get_clock().now().nanoseconds * 1e-9
-
-                # First iteration entering stop state
-                if not self.is_stopping:
+            if at_start and not self.is_stopping:
+                self.completed_laps += 1
+                self.left_start_zone = (
+                    False  # re-arm only after leaving the start zone again
+                )
+                self.get_logger().info(
+                    f"Completed lap {self.completed_laps}/{self.required_laps}."
+                )
+                if self.completed_laps >= self.required_laps:
                     self.is_stopping = True
-                    self.stop_start_time = now_sec
+                    self.stop_start_time = self.get_clock().now().nanoseconds * 1e-9
                     self.pid_speed.reset()
                     self.get_logger().warn(
-                        f"Start point reached ({dist_to_start:.2f}m). Initiating smooth braking sequence..."
+                        f"Completed {self.required_laps} laps. Initiating smooth braking sequence..."
                     )
+
+            # Braking sequence runs only once the final lap is done
+            if self.is_stopping:
+                now_sec = self.get_clock().now().nanoseconds * 1e-9
 
                 # Elapsed time since stopping triggered
                 elapsed = now_sec - self.stop_start_time
@@ -917,10 +851,9 @@ class PurePursuit(Node):
                     throttle_duration_sec=1.0,
                 )
 
-                # Republish the last steering command to maintain course
+                # Publishes the extreme angle, or the last commanded angle if not yet triggered
                 self.steer_pub.publish(self.steer_cmd)
 
-                # Hold a reduced target speed (never zero) through the speed PID
                 now = self.get_clock().now().nanoseconds * 1e-9
                 speed_error = NO_LANE_SPEED - self.speed
                 if abs(speed_error) < 0.05:
@@ -997,14 +930,12 @@ class PurePursuit(Node):
                 self.kick_start_active = False
                 throttle_cmd = pid_throttle_cmd
 
-            # If an obstacle is detected, apply brakes, otherwise use PID throttle command
-            if self.cone_detected or self.pedestrian_detected:
-                self.get_logger().info(
-                    f"Obstacle detected! Slowing down.",
+            # If a pedestrian or cone is detected, override the throttle command to 0.0 and apply brakes
+            if self._apply_object_stop():
+                self.get_logger().warn(
+                    "Obstacle or stop sign detected! Slowing down.",
                     throttle_duration_sec=1.0,
                 )
-                self.accel_cmd.command = 0.0
-                self.brake_cmd.command = self.max_stop_brake
             else:
                 self.accel_cmd.command = throttle_cmd
                 self.brake_cmd.command = max(0.0, min(self.brake_value, 0.8))
