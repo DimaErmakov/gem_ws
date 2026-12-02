@@ -60,7 +60,7 @@ from lanekeeping import LaneKeeping
 
 # GPS finish is armed only after the vehicle leaves this radius around the
 # start point, so the program does not finish at the start. Not a ROS parameter.
-START_ZONE_RADIUS = 5.0
+START_ZONE_RADIUS = 3.0
 NO_LANE_SPEED = 2.0
 
 # Initialize pygame for joystick
@@ -591,9 +591,7 @@ class PurePursuit(Node):
         #     throttle_duration_sec=2.0,
         # )
         self._lidar_msg = msg
-        self.cone_detected = self.detect_cone(
-            6.0
-        )
+        self.cone_detected = self.detect_cone(6.0)
 
     def dist_3D(self, p1, p2):
         return math.sqrt(
@@ -637,12 +635,14 @@ class PurePursuit(Node):
         # Create a binary mask of points that correlate to a cone
         x, y, z = xyz.T
         in_zone = (
-            (x < -1)       # in front of car past camera mounts
-            & (y > -1.5)   # within lane width
-            & (y < 1.5)    # within lane width
+            (x < -1)  # in front of car past camera mounts
+            & (y > -1.5)  # within lane width
+            & (y < 1.5)  # within lane width
             & (z <= self.height_of_cones_threshold - 2.2)  # below cone height
-            & (z > -2.2)   # above ground
-            & (x**2 + y**2 + z**2 < threshold**2)  # distance to point is within threshold
+            & (z > -2.2)  # above ground
+            & (
+                x**2 + y**2 + z**2 < threshold**2
+            )  # distance to point is within threshold
         )
 
         # Count how many cone points were detected
@@ -650,10 +650,8 @@ class PurePursuit(Node):
 
         # If the count exceeds the threshold, cone was detected
         if cone_point_count > 20:
-            print("Cone detected with", cone_point_count, "points")
-                self.get_logger().info(f"Cone detected with {cone_point_count} points")
+            self.get_logger().info(f"Cone detected with {cone_point_count} points")
         return cone_point_count > 20
-        
 
     def publish_target_point(self, x, y):
         pt = PointStamped()
@@ -680,21 +678,20 @@ class PurePursuit(Node):
         # if object control is disabled, do nothing
         if not self.object_control_enabled:
             return False
-        
+
         now = time.monotonic()
 
         # Check whether there is a pedestrian or stop sign
         stop, reason = self._object_stop.check(now)
 
-        # if no reason to stop, reset the brake start time and return False to continue normal operation 
+        # if no reason to stop, reset the brake start time and return False to continue normal operation
         if not stop and not self.cone_detected:
             self._object_brake_started = None
             return False
-        
+
         # mark the time the brakes started
         if self._object_brake_started is None:
             self._object_brake_started = now
-        
 
         self.pid_speed.reset()
         self.kick_start_active = False
@@ -930,7 +927,7 @@ class PurePursuit(Node):
                 throttle_cmd = pid_throttle_cmd
 
             # If a pedestrian or cone is detected, override the throttle command to 0.0 and apply brakes
-            if self.apply_object_stop():
+            if self._apply_object_stop():
                 self.get_logger().warn(
                     "Obstacle or stop sign detected! Slowing down.",
                     throttle_duration_sec=1.0,
