@@ -237,10 +237,10 @@ class PurePursuit(Node):
         self.declare_parameter("depth_camera_topic", "/oak/stereo/image_raw")
         self.depth_camera_topic = self.get_parameter("depth_camera_topic").value
 
-        self.declare_parameter("depth_output_topic", "/depth_image_output_ADD")
+        self.declare_parameter("depth_output_topic", "/ADD_depth_image_output")
         self.depth_output_topic = self.get_parameter("depth_output_topic").value
 
-        self.declare_parameter("lane_fit_topic", "/lane_fit_topic_ADD")
+        self.declare_parameter("lane_fit_topic", "/ADD_lane_fit_topic")
         self.lane_fit_topic = self.get_parameter("lane_fit_topic").value
 
         # Lane detection and keeping are created once here, not per frame
@@ -356,6 +356,7 @@ class PurePursuit(Node):
 
         # Initialize
         self.cone_detected = False
+        self._in_turn = False
 
         # GPS state: used only for the start point and the finish check
         self.lat = 0.0
@@ -571,8 +572,8 @@ class PurePursuit(Node):
 
     def _on_camera_image(self, msg):
         """Front camera frame -> lane detection -> vehicle-frame waypoints."""
-
-        # Missing depth is not a lane failure, so don't count it
+        self._in_turn = True
+        # Missing depth is not a lane    failure, so don't count it
         if self._depth_m is None:
             self._clear_waypoints()
             return
@@ -583,6 +584,9 @@ class PurePursuit(Node):
         if lane_det_results is None:
             self._lane_lost()
             return
+        self._in_turn = lane_det_results.get("in_turn", True)
+        if self._in_turn:
+            self.cone_detected = False
 
         lane_det_results = self._right_lane_only_if_straight(lane_det_results)
 
@@ -628,7 +632,10 @@ class PurePursuit(Node):
         #     throttle_duration_sec=2.0,
         # )
         self._lidar_msg = msg
-        self.cone_detected = self.detect_cone(6.0)
+        if not self._in_turn:
+            self.cone_detected = self.detect_cone(6.0)
+        else:
+            self.cone_detected = False
 
     def dist_3D(self, p1, p2):
         return math.sqrt(

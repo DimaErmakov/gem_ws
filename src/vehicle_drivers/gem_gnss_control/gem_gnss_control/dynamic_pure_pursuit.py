@@ -6,7 +6,8 @@
 #   record the start point and to finish once the vehicle is back
 #   within stop_distance of it.
 # Author: Zillur Rahman, Jiaming Zhang, Hang Cui, Dimitry
-# Date: 2026/12/01
+# Date: 2026-09-03
+# aiden's lidar and upgraded stop sign
 # ================================================================
 
 import os
@@ -336,6 +337,7 @@ class PurePursuit(Node):
 
         # Initialize
         self.cone_detected = False
+        self._in_turn = False
 
         # GPS state: used only for the start point and the finish check
         self.lat = 0.0
@@ -543,7 +545,7 @@ class PurePursuit(Node):
         lane_det_results = self._lane_detector.lanes_detection(image)
         if lane_det_results is None:
             self.cone_detected = False
-            self._lane_lost()
+            self._clear_waypoints()
             return
 
         self._in_turn = lane_det_results.get("in_turn", True)
@@ -851,9 +853,10 @@ class PurePursuit(Node):
                     throttle_duration_sec=1.0,
                 )
 
-                # Publishes the extreme angle, or the last commanded angle if not yet triggered
+                # Republish the last steering command to maintain course
                 self.steer_pub.publish(self.steer_cmd)
 
+                # Hold a reduced target speed (never zero) through the speed PID
                 now = self.get_clock().now().nanoseconds * 1e-9
                 speed_error = NO_LANE_SPEED - self.speed
                 if abs(speed_error) < 0.05:
