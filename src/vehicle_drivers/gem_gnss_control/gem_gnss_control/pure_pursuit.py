@@ -7,7 +7,7 @@
 #   within stop_distance of it.
 # Author: Zillur Rahman, Jiaming Zhang, Hang Cui, Dimitry
 # Date: 2026-09-03
-# upgraded stop sign and lidar
+# aiden's lidar and upgraded stop sign
 # ================================================================
 
 import os
@@ -220,7 +220,7 @@ class PurePursuit(Node):
             "height_of_cones_threshold"
         ).value
         # if the lidar is mounted 0.5 meters above the ground, ground_z would be -0.5 TODO
-        self.declare_parameter("ground_z", -1.5)
+        self.declare_parameter("ground_z", -2.2)
         self.ground_z = self.get_parameter("ground_z").value
         self.declare_parameter("object_min_height", 0.15)
         self.object_min_height = self.get_parameter("object_min_height").value
@@ -547,10 +547,6 @@ class PurePursuit(Node):
 
     def _on_camera_image(self, msg):
         """Front camera frame -> lane detection -> vehicle-frame waypoints."""
-        self.get_logger().info(
-            f"Received RGB image | Width: {msg.width}, Height: {msg.height}",
-            throttle_duration_sec=2.0,
-        )
 
         # Wait for depth before generating waypoints
         if self._depth_m is None:
@@ -579,10 +575,6 @@ class PurePursuit(Node):
 
     def _on_depth_image(self, msg: Image):
         """Depth camera frames; stores clean 2D depth in meters and republishes as 32FC1."""
-        self.get_logger().info(
-            f"Received depth image | Encoding: {msg.encoding}",
-            throttle_duration_sec=2.0,
-        )
 
         if msg.encoding == "16UC1":
             raw = self._cv_bridge.imgmsg_to_cv2(msg, desired_encoding="16UC1")
@@ -607,10 +599,10 @@ class PurePursuit(Node):
 
     def _on_lidar_points(self, msg):
         """Callback for 3D LiDAR point cloud data."""
-        self.get_logger().info(
-            f"Received PointCloud2 | Frame ID: {msg.header.frame_id}, Points: {len(msg.data)} bytes",
-            throttle_duration_sec=2.0,
-        )
+        # self.get_logger().info(
+        #     f"Received PointCloud2 | Frame ID: {msg.header.frame_id}, Points: {len(msg.data)} bytes",
+        #     throttle_duration_sec=2.0,
+        # )
         self._lidar_msg = msg
         self.cone_detected, self.pedestrian_detected = self.detect_objects_and_cones(
             3.0
@@ -653,63 +645,72 @@ class PurePursuit(Node):
         return 2
 
     def detect_objects_and_cones(self, threshold=5.0):
-        """Classify lidar returns in the forward corridor.
+        # return False, False
 
-        h = height above ground (z - ground_z). Returns with h at or below
-        object_min_height are ignored.
-          pedestrian: h > height_of_cones_threshold
-          cone:       object_min_height < h <= height_of_cones_threshold
-        A class needs more than 20 points; pedestrian takes priority.
-        """
-        if getattr(self, "_lidar_msg", None) is None:
-            return False, False
-
-        points = point_cloud2.read_points_numpy(
-            self._lidar_msg, field_names=("x", "y", "z")
-        )
-        if points is None or len(points) == 0:
-            return False, False
-
-        if getattr(points.dtype, "names", None):
-            x = np.asarray(points["x"], dtype=np.float64)
-            y = np.asarray(points["y"], dtype=np.float64)
-            z = np.asarray(points["z"], dtype=np.float64)
-        else:
-            arr = np.asarray(points, dtype=np.float64)
-            if arr.ndim != 2 or arr.shape[1] < 3:
-                return False, False
-            x, y, z = arr[:, 0], arr[:, 1], arr[:, 2]
-
-        finite = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
-        x, y, z = x[finite], y[finite], z[finite]
-
-        h = z - self.ground_z
-        in_corridor = (
-            (x > 0.0) & (np.abs(y) < 1.5) & (x**2 + y**2 + z**2 < threshold**2)
-        )
-        pedestrian_mask = in_corridor & (h > self.height_of_cones_threshold)
-        cone_mask = (
-            in_corridor
-            & (h > self.object_min_height)
-            & (h <= self.height_of_cones_threshold)
+        # Read lidar points into list
+        points = point_cloud2.read_points(
+            self._lidar_msg, field_names=("x", "y", "z"), skip_nans=True
         )
 
-        pedestrian_point_count = int(np.count_nonzero(pedestrian_mask))
-        cone_point_count = int(np.count_nonzero(cone_mask))
+        # Initialize counters and flags
+        points_in_zone = 0
+        pedestrian_point_count = 0
+        cone_point_count = 0
+        pedestrian_count_threshold = 20
+        cone_count_threshold = 20
+        obj_detected = False
+        pedestrian_detected = False
+        cone_detected = False
 
-        pedestrian_detected = pedestrian_point_count > 20
-        cone_detected = (not pedestrian_detected) and cone_point_count > 20
+        # loop through every lidar point
+        for point in points:
+            # front of car, between lanes, within distance threshold, above cone height
+            if (
+                point[0] < -1
+                and -1.5 < point[1] < 1.5
+                and point[2] > self.height_of_cones_threshold - 2.2
+                and self.dist_3D(point, (0, 0, 0)) < threshold
+            ):
+                if not obj_detected:
+                    print("First object detected at point:", point)
+                    self.get_logger().info(f"First object detected at point: {point}")
+                    obj_detected = True
 
-        # Logged height percentiles: p5 should sit near 0 when ground_z is correct
-        if np.any(in_corridor):
-            p5, p50, p95 = np.percentile(h[in_corridor], [5, 50, 95])
-            h_info = f"h p5/p50/p95 = {p5:.2f}/{p50:.2f}/{p95:.2f}"
-        else:
-            h_info = "no corridor points"
-        self.get_logger().info(
-            f"Corridor pedestrian={pedestrian_point_count} cone={cone_point_count}, {h_info}",
-            throttle_duration_sec=1.0,
-        )
+                pedestrian_point_count += 1
+                points_in_zone += 1
+
+            # front of car, between lanes, within distance threshold, below cone height
+            if (
+                point[0] < -1
+                and -1.5 < point[1] < 1.5
+                and point[2] <= self.height_of_cones_threshold - 2.2
+                and self.dist_3D(point, (0, 0, 0)) < threshold
+            ):
+                if not obj_detected:
+                    print("First object detected at point:", point)
+                    self.get_logger().info(f"First object detected at point: {point}")
+                    obj_detected = True
+
+                cone_point_count += 1
+                points_in_zone += 1
+
+        # print total number of detected obstacle points
+        print("Number of points in detection zone:", points_in_zone)
+
+        # print total number of detected pedestrian points if pedestrian point threshold was met
+        if pedestrian_point_count > pedestrian_count_threshold:
+            print("Pedestrian detected with", pedestrian_point_count, "points")
+            self.get_logger().info(
+                f"Pedestrian detected with {pedestrian_point_count} points"
+            )
+            pedestrian_detected = True
+
+        # otherwise print total number of detected cone points if cone point threshold was met
+        elif cone_point_count > cone_count_threshold:
+            print("Cone detected with", cone_point_count, "points")
+            self.get_logger().info(f"Cone detected with {cone_point_count} points")
+            cone_detected = True
+
         return cone_detected, pedestrian_detected
 
     def publish_local_odom(self, x, y, yaw):
