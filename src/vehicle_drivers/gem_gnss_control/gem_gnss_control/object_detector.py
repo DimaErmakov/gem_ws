@@ -15,7 +15,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
-from .object_depth import box_depth, stamp_seconds
+from .object_depth import box_depth_details, stamp_seconds
 
 
 class ObjectDetector(Node):
@@ -27,6 +27,8 @@ class ObjectDetector(Node):
             'confidence': 0.3, 'device': 'cpu', 'resolution': 512,
             'max_depth_delta_sec': 0.1, 'max_frame_age_sec': 1.0,
             'depth_16u_scale': 0.001, 'depth_32f_scale': 1.0,
+            'person_torso_depth_fallback': False,
+            'person_confidence': 0.3,
         }
         for name, value in defaults.items():
             self.declare_parameter(name, value)
@@ -36,6 +38,8 @@ class ObjectDetector(Node):
             raise ValueError('Set checkpoint to the trusted local v2 .pth file')
         if not 0 < self.params['confidence'] <= 1:
             raise ValueError('confidence must be in (0, 1]')
+        if not 0 < self.params['person_confidence'] <= 1:
+            raise ValueError('person_confidence must be in (0, 1]')
         for key in ('max_depth_delta_sec', 'max_frame_age_sec', 'depth_16u_scale', 'depth_32f_scale'):
             if self.params[key] <= 0:
                 raise ValueError(f'{key} must be positive')
@@ -127,23 +131,38 @@ class ObjectDetector(Node):
                     self.publish_status(msg, 'stale', detections=[], processing_age_sec=age)
                     continue
                 records = []
+                rejected_person_candidates = []
                 for box, class_id, score in zip(prediction.xyxy, prediction.class_id, prediction.confidence):
                     class_id, score = int(class_id), float(score)
                     box = [float(v) for v in box]
                     if class_id not in (0, 1) or not np.isfinite(box + [score]).all():
                         continue
-                    distance = box_depth(depth, box) if depth is not None else None
+                    if class_id == 0 and score < self.params['person_confidence']:
+                        rejected_person_candidates.append({'confidence': score, 'xyxy': box})
+                        continue
+                    if depth is not None:
+                        sample = box_depth_details(
+                            depth, box, person_torso_fallback=(
+                                class_id == 0 and self.params['person_torso_depth_fallback']))
+                    else:
+                        sample = {'depth_z_m': None, 'depth_sample_status': depth_status,
+                                  'depth_sample_region': 'unavailable'}
+                    distance = sample['depth_z_m']
                     records.append({'class_id': class_id, 'class_name': self.names[class_id],
-                                    'confidence': score, 'xyxy': box, 'depth_z_m': distance})
+                                    'confidence': score, 'xyxy': box, **sample})
                     x1, y1, x2, y2 = map(int, box)
                     label = f'{self.names[class_id]} {score:.2f}'
                     if distance is not None:
                         label += f' z={distance:.1f}m'
+                    else:
+                        label += ' depth=' + sample['depth_sample_status']
                     cv2.rectangle(bgr, (x1, y1), (x2, y2), (0, 255, 0), 2)
                     cv2.putText(bgr, label, (max(0, x1), max(15, y1 - 5)),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
                 self.publish_status(msg, 'ok', detections=records, depth_status=depth_status,
-                                    inference_ms=elapsed, processing_age_sec=age)
+                                    inference_ms=elapsed, processing_age_sec=age,
+                                    person_confidence_threshold=self.params['person_confidence'],
+                                    rejected_person_candidates=rejected_person_candidates)
                 output = self.bridge.cv2_to_imgmsg(bgr, encoding='bgr8')
                 output.header = msg.header
                 self.annotated.publish(output)

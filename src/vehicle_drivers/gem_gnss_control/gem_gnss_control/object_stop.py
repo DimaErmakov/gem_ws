@@ -39,7 +39,11 @@ class ObjectStop:
                     continue
                 distance = detection.get('depth_z_m')
                 if distance is None or isinstance(distance, bool):
-                    raise ValueError('object distance unavailable')
+                    name = detection['class_name']
+                    # A more precise STOP reason; never turn unknown distance into CLEAR.
+                    self.reason = name + '_depth_unavailable'
+                    self.latched = True
+                    return
                 distance = float(distance)
                 if not math.isfinite(distance) or distance <= 0:
                     raise ValueError('invalid distance')
