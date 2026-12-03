@@ -249,10 +249,10 @@ class PurePursuit(Node):
         self.declare_parameter("depth_camera_topic", "/oak/stereo/image_raw")
         self.depth_camera_topic = self.get_parameter("depth_camera_topic").value
 
-        self.declare_parameter("depth_output_topic", "/depth_image_output_ADD")
+        self.declare_parameter("depth_output_topic", "/ADD_depth_image_output")
         self.depth_output_topic = self.get_parameter("depth_output_topic").value
 
-        self.declare_parameter("lane_fit_topic", "/lane_fit_topic_ADD")
+        self.declare_parameter("lane_fit_topic", "/ADD_lane_fit_topic")
         self.lane_fit_topic = self.get_parameter("lane_fit_topic").value
 
         # Lane detection and keeping are created once here, not per frame

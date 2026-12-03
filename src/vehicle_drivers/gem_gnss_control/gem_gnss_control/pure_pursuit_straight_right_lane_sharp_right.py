@@ -668,33 +668,33 @@ class PurePursuit(Node):
         return 2
 
     def detect_cone(self, threshold=5.0):
-        # read points from lidar message into numpy array
-        points = point_cloud2.read_points_numpy(
+        # read_points returns a structured array; pull each field by name
+        points = point_cloud2.read_points(
             self._lidar_msg,
             field_names=("x", "y", "z"),
             skip_nans=True,
         )
-        xyz = np.asarray(points, dtype=np.float32).reshape(-1, 3)
+        x = np.asarray(points["x"], dtype=np.float32)
+        y = np.asarray(points["y"], dtype=np.float32)
+        z = np.asarray(points["z"], dtype=np.float32)
 
-        # Create a binary mask of points that correlate to a cone
-        x, y, z = xyz.T
+        # Binary mask of points that correlate to a cone
         in_zone = (
-            (x < -1)  # in front of car past camera mounts
+            (x < -1)  # in front of car past camera mounts TODO
             & (y > -1.5)  # within lane width
             & (y < 1.5)  # within lane width
             & (z <= self.height_of_cones_threshold - 2.2)  # below cone height
-            & (z > -2.2)  # above ground
-            & (
-                x**2 + y**2 + z**2 < threshold**2
-            )  # distance to point is within threshold
+            & (z > -2.0)  # above ground
+            & (x**2 + y**2 + z**2 < threshold**2)  # within distance threshold
         )
 
-        # Count how many cone points were detected
         cone_point_count = np.count_nonzero(in_zone)
 
-        # If the count exceeds the threshold, cone was detected
         if cone_point_count > 20:
-            self.get_logger().info(f"Cone detected with {cone_point_count} points")
+            self.get_logger().info(
+                f"Cone detected with {cone_point_count} points",
+                throttle_duration_sec=1.0,
+            )
         return cone_point_count > 20
 
     def publish_target_point(self, x, y):
