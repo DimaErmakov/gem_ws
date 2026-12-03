@@ -245,8 +245,8 @@ class PurePursuit(Node):
 
         # Development feature: dormant by default; no model imports in this node.
         self.declare_parameter("object_control_enabled", True)
-        self.declare_parameter("object_depth_verified", True)
-        self.declare_parameter("object_stop_distance_m", 5.0)
+
+        self.declare_parameter("object_stop_distance_m", 8.0)
         self.declare_parameter("object_stop_brake", 0.8)
         self.declare_parameter("object_result_timeout_sec", 1.0)
         self.object_control_enabled = self.get_parameter("object_control_enabled").value
@@ -255,8 +255,7 @@ class PurePursuit(Node):
         timeout = self.get_parameter("object_result_timeout_sec").value
         if self.object_control_enabled:
             if not (
-                self.get_parameter("object_depth_verified").value
-                and math.isfinite(distance)
+                math.isfinite(distance)
                 and distance > 0
                 and math.isfinite(self.object_stop_brake)
                 and 0 < self.object_stop_brake <= 0.8
@@ -620,7 +619,7 @@ class PurePursuit(Node):
         #     throttle_duration_sec=2.0,
         # )
         self._lidar_msg = msg
-        if not self._in_turn:
+        if not self._in_turn and False:
             self.cone_detected = self.detect_cone(6.0)
         else:
             self.cone_detected = False
