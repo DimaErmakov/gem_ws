@@ -6,7 +6,8 @@
 #   record the start point and to finish once the vehicle is back
 #   within stop_distance of it.
 # Author: Zillur Rahman, Jiaming Zhang, Hang Cui, Dimitry
-# Date: 2026/12/01
+# Date: 2026-09-03
+# aiden's lidar and upgraded stop sign
 # ================================================================
 
 import os
@@ -205,22 +206,6 @@ class PurePursuit(Node):
         self.right_only_when_straight = self.get_parameter(
             "right_only_when_straight"
         ).value
-        # Extreme-right-turn recovery when the lane disappears TODO
-        self.declare_parameter(
-            "no_lane_frames_for_turn", 15
-        )  # X; <= 0 disables the feature
-        self.declare_parameter(
-            "extreme_right_front_angle_deg", 35.0
-        )  # front-wheel angle, clamped to 35 by front2steer
-        self.declare_parameter("extreme_turn_speed", 1.5)  # m/s while turning blind
-        self.no_lane_frames_for_turn = self.get_parameter(
-            "no_lane_frames_for_turn"
-        ).value
-        self.extreme_right_front_angle_deg = self.get_parameter(
-            "extreme_right_front_angle_deg"
-        ).value
-        self.extreme_turn_speed = self.get_parameter("extreme_turn_speed").value
-        self.no_lane_frames = 0  # consecutive camera frames with no lane waypoints
 
         self._img_width = self.get_parameter("img_width").value
         self._img_height = self.get_parameter("img_height").value
@@ -325,6 +310,9 @@ class PurePursuit(Node):
         self.create_subscription(
             PointCloud2, self.lidar_topic, self._on_lidar_points, 10
         )
+        # self.create_subscription(
+        #     CameraInfo, self.camera_info_topic, self._on_camera_info, 10
+        # )
 
         # Publishers
         self.global_pub = self.create_publisher(GlobalCmd, "/pacmod/global_cmd", 10)
@@ -565,14 +553,10 @@ class PurePursuit(Node):
             )
         return res
 
-    def _lane_lost(self):
-        self._clear_waypoints()
-        self.no_lane_frames += 1
-
     def _on_camera_image(self, msg):
         """Front camera frame -> lane detection -> vehicle-frame waypoints."""
         self._in_turn = True
-        # Missing depth is not a lane    failure, so don't count it
+        # Wait for depth before generating waypoints
         if self._depth_m is None:
             self._clear_waypoints()
             return
@@ -581,7 +565,7 @@ class PurePursuit(Node):
 
         lane_det_results = self._lane_detector.lanes_detection(image)
         if lane_det_results is None:
-            self._lane_lost()
+            self._clear_waypoints()
             return
         self._in_turn = lane_det_results.get("in_turn", True)
         if self._in_turn:
@@ -590,15 +574,19 @@ class PurePursuit(Node):
         lane_det_results = self._right_lane_only_if_straight(lane_det_results)
 
         desired_lane, frame = self._lane_keeper.lane_keeping(lane_det_results)
+
         self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(frame, encoding="bgr8"))
 
+        # waypoints, self.waypoint_pixels = self.desired_lane_to_waypoints(
+        #     desired_lane, self._depth_m
+        # )
         waypoints, _ = self.desired_lane_to_waypoints(desired_lane, self._depth_m)
         if not waypoints:
-            self._lane_lost()
+            self._clear_waypoints()
             return
 
-        self.no_lane_frames = 0  # lane is back, reset the counter
-        self.waypoints = np.asarray(waypoints, dtype=float)
+        wp = np.asarray(waypoints, dtype=float)
+        self.waypoints = wp
 
     def _on_depth_image(self, msg: Image):
         """Depth camera frames; stores clean 2D depth in meters and republishes as 32FC1."""
@@ -884,34 +872,17 @@ class PurePursuit(Node):
             # No lane this cycle: hold the last steering angle and slow to NO_LANE_SPEED
             waypoints = self.waypoints
             if waypoints.shape[0] == 0:
-                extreme_turn = (
-                    self.no_lane_frames_for_turn > 0
-                    and self.no_lane_frames >= self.no_lane_frames_for_turn
+                self.get_logger().warn(
+                    "No lane waypoints this cycle, holding course and slowing",
+                    throttle_duration_sec=1.0,
                 )
 
-                if extreme_turn:
-                    # Negative = right (positive steering is left in this node)
-                    wheel_deg = self.front2steer(
-                        -abs(self.extreme_right_front_angle_deg)
-                    )
-                    self.steer_cmd.angular_position = math.radians(wheel_deg)
-                    target_speed = self.extreme_turn_speed
-                    self.get_logger().warn(
-                        f"No lane for {self.no_lane_frames} frames: extreme right turn",
-                        throttle_duration_sec=1.0,
-                    )
-                else:
-                    target_speed = NO_LANE_SPEED
-                    self.get_logger().warn(
-                        "No lane waypoints this cycle, holding course and slowing",
-                        throttle_duration_sec=1.0,
-                    )
-
-                # Publishes the extreme angle, or the last commanded angle if not yet triggered
+                # Republish the last steering command to maintain course
                 self.steer_pub.publish(self.steer_cmd)
 
+                # Hold a reduced target speed (never zero) through the speed PID
                 now = self.get_clock().now().nanoseconds * 1e-9
-                speed_error = target_speed - self.speed
+                speed_error = NO_LANE_SPEED - self.speed
                 if abs(speed_error) < 0.05:
                     speed_error = 0.0
                 throttle_cmd = self.pid_speed.get_control(now, speed_error)
