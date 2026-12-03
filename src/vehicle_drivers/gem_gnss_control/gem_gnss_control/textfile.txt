@@ -27,35 +27,40 @@ ls -lt ~/.ros/log/latest/
 ros2 topic hz /depth_image_output_ADD
 ros2 topic echo /depth_image_output_ADD --field header --field encoding --field height --field width --once
 ros2 topic echo /oak/stereo/image_raw --once --field encoding
---------------------
-
 cd ~/gem_ws_gem_or_death
-colcon build --symlink-install
 source install/setup.bash
 ros2 launch basic_launch robot_description.launch.py
 
-cd ~/gem_ws_gem_or_death
+--------------------
+cd ~/gem_ws
+colcon build --symlink-install
+source install/setup.bash
+ros2 launch basic_launch dbw_only.launch.py
+
+cd ~/gem_ws
+source install/setup.bash
+ros2 launch basic_launch gnss.launch.py
+
+cd ~/gem_ws
 source install/setup.bash
 ros2 launch basic_launch sensor_init.launch.py
 
 cd ~/gem_ws_gem_or_death
 source install/setup.bash
-ros2 launch basic_launch dbw_joystick.launch.py
-
-cd ~/gem_ws_gem_or_death
-source install/setup.bash
+colcon build --symlink-install
 ros2 launch gem_gnss_control pure_pursuit.launch.py vehicle_name:=e4 wheelbase:=2.57 
 
+cd ..
+cd ~/gem_ws
+source install/setup.bash
+ros2 launch gem_gnss_control pure_pursuit.launch.py
 
 -------------------------- 
 
-cd ~/gem_ws_gem_or_death
-source install/setup.bash
-ros2 launch basic_launch gnss.launch.py
 
-cd ~/gem_ws_gem_or_death
+cd ~/gem_ws
 source install/setup.bash
-ros2 launch basic_launch dbw_only.launch.py
+ros2 launch basic_launch dbw_joystick.launch.py
 
 
 
@@ -151,38 +156,4 @@ Class: rviz_default_plugins/Image
 [pure_pursuit-1]          1.        ]), r=array([1., 0., 0., 0., 1., 0., 0., 0., 1.]), p=array([456.55551147,   0.        , 382.24740601,   0.        ,
 [pure_pursuit-1]          0.        , 456.40646362, 242.46728516,   0.        ,
 [pure_pursuit-1]          0.        ,   0.        ,   1.        ,   0.        ]), binning_x=0, binning_y=0, roi=sensor_msgs.msg.RegionOfInterest(x_offset=0, y_offset=0, height=0, width=0, do_rectify=False)),
-
-
-
-
-[pure_pursuit-1] Traceback (most recent call last):
-[pure_pursuit-1]   File "/home/gem/gem_ws_gem_or_death/install/gem_gnss_control/lib/gem_gnss_control/pure_pursuit", line 33, in <module>
-[pure_pursuit-1]     sys.exit(load_entry_point('gem-gnss-control', 'console_scripts', 'pure_pursuit')())
-[pure_pursuit-1]   File "/home/gem/gem_ws_gem_or_death/build/gem_gnss_control/gem_gnss_control/pure_pursuit.py", line 1044, in main
-[pure_pursuit-1]     pure_pursuit.destroy_node()
-[pure_pursuit-1]   File "/home/gem/gem_ws_gem_or_death/build/gem_gnss_control/gem_gnss_control/pure_pursuit.py", line 1026, in destroy_node
-[pure_pursuit-1]     rclpy.spin_once(self, timeout_sec=0.05)
-[pure_pursuit-1]   File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/__init__.py", line 208, in spin_once
-[pure_pursuit-1]     executor.spin_once(timeout_sec=timeout_sec)
-[pure_pursuit-1]   File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 812, in spin_once
-[pure_pursuit-1]     self._spin_once_impl(timeout_sec)
-[pure_pursuit-1]   File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 809, in _spin_once_impl
-[pure_pursuit-1]     raise handler.exception()
-[pure_pursuit-1]   File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/task.py", line 309, in _execute_coroutine_step
-[pure_pursuit-1]     result = coro.send(None)
-[pure_pursuit-1]   File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 488, in handler
-[pure_pursuit-1]     await call_coroutine(entity, arg)
-[pure_pursuit-1]   File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 407, in _execute_subscription
-[pure_pursuit-1]     await await_or_execute(sub.callback, msg)
-[pure_pursuit-1]   File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 110, in await_or_execute
-[pure_pursuit-1]     return callback(*args)
-[pure_pursuit-1]   File "/home/gem/gem_ws_gem_or_death/build/gem_gnss_control/gem_gnss_control/pure_pursuit.py", line 615, in _on_lidar_points
-[pure_pursuit-1]     self.cone_detected, self.pedestrian_detected = self.detect_objects_and_cones(
-[pure_pursuit-1]   File "/home/gem/gem_ws_gem_or_death/build/gem_gnss_control/gem_gnss_control/pure_pursuit.py", line 667, in detect_objects_and_cones
-[pure_pursuit-1]     points = point_cloud2.read_points_numpy(
-[pure_pursuit-1]   File "/opt/ros/humble/lib/python3.10/site-packages/sensor_msgs_py/point_cloud2.py", line 158, in read_points_numpy
-[pure_pursuit-1]     assert all(cloud.fields[0].datatype == field.datatype for field in cloud.fields[1:]), \
-[pure_pursuit-1] AssertionError: All fields need to have the same datatype. Use `read_points()` otherwise.
-
-
 

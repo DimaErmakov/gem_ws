@@ -240,10 +240,11 @@ class PurePursuit(Node):
         self._depth_m = None
 
         # Development feature: dormant by default; no model imports in this node.
-        self.declare_parameter("object_control_enabled", False)
-        self.declare_parameter("object_depth_verified", False)
-        self.declare_parameter("object_stop_distance_m", 0.0)
-        self.declare_parameter("object_stop_brake", 0.0)
+        # TODO
+        self.declare_parameter("object_control_enabled", True)
+        self.declare_parameter("object_depth_verified", True)
+        self.declare_parameter("object_stop_distance_m", 5.0)
+        self.declare_parameter("object_stop_brake", 0.8)
         self.declare_parameter("object_result_timeout_sec", 1.0)
         self.object_control_enabled = self.get_parameter("object_control_enabled").value
         distance = self.get_parameter("object_stop_distance_m").value
@@ -643,7 +644,7 @@ class PurePursuit(Node):
 
         # Binary mask of points that correlate to a cone
         in_zone = (
-            (x < -1)  # in front of car past camera mounts TODO
+            (x < -1)  # in front of car past camera mounts
             & (y > -1.5)  # within lane width
             & (y < 1.5)  # within lane width
             & (z <= self.height_of_cones_threshold - 2.2)  # below cone height

@@ -259,10 +259,10 @@ class PurePursuit(Node):
         self._depth_m = None
 
         # Development feature: dormant by default; no model imports in this node.
-        self.declare_parameter("object_control_enabled", False)
-        self.declare_parameter("object_depth_verified", False)
-        self.declare_parameter("object_stop_distance_m", 0.0)
-        self.declare_parameter("object_stop_brake", 0.0)
+        self.declare_parameter("object_control_enabled", True)
+        self.declare_parameter("object_depth_verified", True)
+        self.declare_parameter("object_stop_distance_m", 5.0)
+        self.declare_parameter("object_stop_brake", 0.8)
         self.declare_parameter("object_result_timeout_sec", 1.0)
         self.object_control_enabled = self.get_parameter("object_control_enabled").value
         distance = self.get_parameter("object_stop_distance_m").value
@@ -324,7 +324,7 @@ class PurePursuit(Node):
         )
         self.create_subscription(Image, self.camera_topic, self._on_camera_image, 10)
         self.create_subscription(
-            PointCloud2, self.lidar_topic, self._on_lidar_points, 10
+            PointCloud2, self.lidar_topic, self._on_lidar_points, 2
         )
 
         # Publishers
@@ -572,9 +572,12 @@ class PurePursuit(Node):
 
     def _on_camera_image(self, msg):
         """Front camera frame -> lane detection -> vehicle-frame waypoints."""
+
         self._in_turn = True
-        # Missing depth is not a lane    failure, so don't count it
+
+        # Missing depth is not a lane failure, so don't count it
         if self._depth_m is None:
+            self.cone_detected = False
             self._clear_waypoints()
             return
 
@@ -582,12 +585,13 @@ class PurePursuit(Node):
 
         lane_det_results = self._lane_detector.lanes_detection(image)
         if lane_det_results is None:
+            self.cone_detected = False
             self._lane_lost()
             return
+
         self._in_turn = lane_det_results.get("in_turn", True)
         if self._in_turn:
             self.cone_detected = False
-
         lane_det_results = self._right_lane_only_if_straight(lane_det_results)
 
         desired_lane, frame = self._lane_keeper.lane_keeping(lane_det_results)
@@ -680,7 +684,7 @@ class PurePursuit(Node):
 
         # Binary mask of points that correlate to a cone
         in_zone = (
-            (x < -1)  # in front of car past camera mounts TODO
+            (x < -1)  # in front of car past camera mounts
             & (y > -1.5)  # within lane width
             & (y < 1.5)  # within lane width
             & (z <= self.height_of_cones_threshold - 2.2)  # below cone height
