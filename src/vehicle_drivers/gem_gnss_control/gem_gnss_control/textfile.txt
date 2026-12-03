@@ -1,3 +1,38 @@
+--------------------
+
+python3 /media/gem/USB20FD/GEM_STOP_USB/GEM_STOP_TEST.py 2
+python3 /media/gem/USB20FD/GEM_STOP_USB/GEM_STOP_TEST.py 3
+python3 /media/gem/USB20FD/GEM_STOP_USB/GEM_STOP_TEST.py 4
+ros2 topic echo /pacmod/brake_cmd pacmod2_msgs/msg/SystemCmdFloat
+
+
+cd ~/gem_ws
+source install/setup.bash
+ros2 launch basic_launch gnss.launch.py
+
+cd ~/gem_ws
+source install/setup.bash
+ros2 launch basic_launch dbw_only.launch.py
+
+cd ..
+cd ~/gem_ws
+source install/setup.bash
+ros2 launch basic_launch robot_description.launch.py
+
+ros2 launch gem_gnss_control pure_pursuit.launch.py
+
+cd ~/gem_ws
+colcon build --symlink-install
+source install/setup.bash
+ros2 launch basic_launch sensor_init.launch.py
+
+cd ~/gem_ws_gem_or_death
+source install/setup.bash
+colcon build --symlink-install
+ros2 launch gem_gnss_control pure_pursuit.launch.py vehicle_name:=e4 wheelbase:=2.57 
+
+
+-------------------------- 
 cd ~/gem-stop-sign-transfer
 python3 -m venv --system-site-packages .venv
 source .venv/bin/activate
@@ -31,31 +66,9 @@ cd ~/gem_ws_gem_or_death
 source install/setup.bash
 ros2 launch basic_launch robot_description.launch.py
 
---------------------
-cd ~/gem_ws
-colcon build --symlink-install
-source install/setup.bash
-ros2 launch basic_launch dbw_only.launch.py
-
-cd ~/gem_ws
-source install/setup.bash
-ros2 launch basic_launch gnss.launch.py
-
-cd ~/gem_ws
-source install/setup.bash
-ros2 launch basic_launch sensor_init.launch.py
-
-cd ~/gem_ws_gem_or_death
-source install/setup.bash
-colcon build --symlink-install
-ros2 launch gem_gnss_control pure_pursuit.launch.py vehicle_name:=e4 wheelbase:=2.57 
-
-cd ..
-cd ~/gem_ws
-source install/setup.bash
-ros2 launch gem_gnss_control pure_pursuit.launch.py
-
--------------------------- 
+[pure_pursuit-1] [WARN] [1796329595.305322023] [pure_pursuit]: Waiting for valid GNSS/INS (position valid: False, heading valid: False) - controller will not drive
+[pure_pursuit-1] [WARN] [1796329597.355258292] [pure_pursuit]: Waiting for valid GNSS/INS (position valid: False, heading valid: False) - controller will not drive
+[pure_pursuit-1] [WARN] [1796329599.355434953] [pure_pursuit]: Waiting for valid GNSS/INS (position valid: False, heading valid: False) - controller will not drive
 
 
 cd ~/gem_ws
