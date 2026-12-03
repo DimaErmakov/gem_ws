@@ -6,8 +6,7 @@
 #   record the start point and to finish once the vehicle is back
 #   within stop_distance of it.
 # Author: Zillur Rahman, Jiaming Zhang, Hang Cui, Dimitry
-# Date: 2026-09-03
-# aiden's lidar and upgraded stop sign
+# Date: 2026/12/01
 # ================================================================
 
 import os
@@ -310,9 +309,6 @@ class PurePursuit(Node):
         self.create_subscription(
             PointCloud2, self.lidar_topic, self._on_lidar_points, 10
         )
-        # self.create_subscription(
-        #     CameraInfo, self.camera_info_topic, self._on_camera_info, 10
-        # )
 
         # Publishers
         self.global_pub = self.create_publisher(GlobalCmd, "/pacmod/global_cmd", 10)
