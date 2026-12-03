@@ -131,7 +131,7 @@ class PurePursuit(Node):
         self.declare_parameter("offset", 1.26)
         self.declare_parameter("origin_lat", 40.0927422)
         self.declare_parameter("origin_lon", -88.2359639)
-        self.declare_parameter("desired_speed", 2.6)
+        self.declare_parameter("desired_speed", 0.5)
         self.declare_parameter("max_accel", 0.5)
         self.declare_parameter("stop_distance", 2.0)
 
@@ -245,17 +245,18 @@ class PurePursuit(Node):
 
         # Development feature: dormant by default; no model imports in this node.
         self.declare_parameter("object_control_enabled", True)
-
-        self.declare_parameter("object_stop_distance_m", 8.0)
-        self.declare_parameter("object_stop_brake", 0.8)
-        self.declare_parameter("object_result_timeout_sec", 1.0)
+        self.declare_parameter("object_depth_verified", True)
+        self.declare_parameter("object_stop_distance_m", 13.0)
+        self.declare_parameter("object_stop_brake", 0.5)
+        self.declare_parameter("object_result_timeout_sec", 3.0)
         self.object_control_enabled = self.get_parameter("object_control_enabled").value
         distance = self.get_parameter("object_stop_distance_m").value
         self.object_stop_brake = self.get_parameter("object_stop_brake").value
         timeout = self.get_parameter("object_result_timeout_sec").value
         if self.object_control_enabled:
             if not (
-                math.isfinite(distance)
+                self.get_parameter("object_depth_verified").value
+                and math.isfinite(distance)
                 and distance > 0
                 and math.isfinite(self.object_stop_brake)
                 and 0 < self.object_stop_brake <= 0.8
@@ -619,7 +620,7 @@ class PurePursuit(Node):
         #     throttle_duration_sec=2.0,
         # )
         self._lidar_msg = msg
-        if not self._in_turn and False:
+        if not self._in_turn:
             self.cone_detected = self.detect_cone(6.0)
         else:
             self.cone_detected = False
@@ -667,7 +668,7 @@ class PurePursuit(Node):
 
         # Binary mask of points that correlate to a cone
         in_zone = (
-            (x < -1)  # in front of car past camera mounts
+            (x < -1)  # in front of car past camera mounts TODO
             & (y > -1.5)  # within lane width
             & (y < 1.5)  # within lane width
             & (z <= self.height_of_cones_threshold - 2.2)  # below cone height
@@ -732,7 +733,8 @@ class PurePursuit(Node):
         automatic = self.object_stop_brake * min(
             1.0, (now - self._object_brake_started) / max(0.01, self.ramp_duration)
         )
-        self.brake_cmd.command = max(automatic, max(0.0, min(self.brake_value, 0.8)))
+        self.brake_cmd.command = self.max_stop_brake
+        # self.brake_cmd.command = max(automatic, max(0.0, min(self.brake_value, 0.8)))
         self.brake_pub.publish(self.brake_cmd)
         self.steer_pub.publish(self.steer_cmd)
         self.global_cmd.enable = True

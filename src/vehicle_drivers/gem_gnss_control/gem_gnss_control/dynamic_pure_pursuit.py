@@ -243,9 +243,9 @@ class PurePursuit(Node):
         # TODO
         self.declare_parameter("object_control_enabled", True)
 
-        self.declare_parameter("object_stop_distance_m", 8.0)
-        self.declare_parameter("object_stop_brake", 0.8)
-        self.declare_parameter("object_result_timeout_sec", 1.0)
+        self.declare_parameter("object_stop_distance_m", 13.0)
+        self.declare_parameter("object_stop_brake", 0.5)
+        self.declare_parameter("object_result_timeout_sec", 3.0)
         self.object_control_enabled = self.get_parameter("object_control_enabled").value
         distance = self.get_parameter("object_stop_distance_m").value
         self.object_stop_brake = self.get_parameter("object_stop_brake").value
