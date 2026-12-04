@@ -617,7 +617,7 @@ class PurePursuit(Node):
         #     throttle_duration_sec=2.0,
         # )
         self._lidar_msg = msg
-        if not self._in_turn:
+        if not self._in_turn and False:
             self.cone_detected = self.detect_cone(6.0)
         else:
             self.cone_detected = False

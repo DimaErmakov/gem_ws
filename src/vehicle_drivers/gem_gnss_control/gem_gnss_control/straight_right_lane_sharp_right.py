@@ -887,6 +887,7 @@ class PurePursuit(Node):
                 extreme_turn = (
                     self.no_lane_frames_for_turn > 0
                     and self.no_lane_frames >= self.no_lane_frames_for_turn
+                    and not self._in_turn
                 )
 
                 if extreme_turn:
