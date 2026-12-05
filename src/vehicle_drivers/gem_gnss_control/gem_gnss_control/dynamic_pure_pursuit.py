@@ -242,7 +242,7 @@ class PurePursuit(Node):
         # Development feature: dormant by default; no model imports in this node.
         # TODO
         self.declare_parameter("object_control_enabled", True)
-
+        self.declare_parameter("object_depth_verified", True)
         self.declare_parameter("object_stop_distance_m", 13.0)
         self.declare_parameter("object_stop_brake", 0.5)
         self.declare_parameter("object_result_timeout_sec", 3.0)
@@ -252,7 +252,8 @@ class PurePursuit(Node):
         timeout = self.get_parameter("object_result_timeout_sec").value
         if self.object_control_enabled:
             if not (
-                math.isfinite(distance)
+                self.get_parameter("object_depth_verified").value
+                and math.isfinite(distance)
                 and distance > 0
                 and math.isfinite(self.object_stop_brake)
                 and 0 < self.object_stop_brake <= 0.8
