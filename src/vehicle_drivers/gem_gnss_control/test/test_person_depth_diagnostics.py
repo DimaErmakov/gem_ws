@@ -117,11 +117,15 @@ class StopTests(unittest.TestCase):
     def test_missing_messages_still_stop(self):
         self.assertTrue(ObjectStop(13,3).check(10)[0])
 
-    def test_existing_recovery_on_clear_is_unchanged(self):
+    def test_person_recovery_waits_for_repeated_clear(self):
         s=ObjectStop(13,3); s.update(self.result(None),10,100.1)
         self.assertTrue(s.check(10)[0])
         s.update(self.result(20,stamp=101),11,101.1)
-        self.assertEqual(s.check(11),(False,'clear'))
+        self.assertEqual(s.check(11),(True,'person_clear_pending'))
+        s.update(self.result(20,stamp=102),11.5,102.1)
+        self.assertTrue(s.check(11.5)[0])
+        s.update(self.result(20,stamp=103),12,103.1)
+        self.assertEqual(s.check(12),(False,'clear'))
 
 class DetectorFilterTests(unittest.TestCase):
     def run_worker_once(self, threshold, fallback=False):

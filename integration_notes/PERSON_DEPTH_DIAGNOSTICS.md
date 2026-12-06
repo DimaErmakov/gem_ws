@@ -24,8 +24,17 @@ means no accepted measurement; it does not mean the object is beyond 30 metres.
 
 Default confidence, valid-distance limits and normal central sampling are
 unchanged. This patch does not change pure pursuit, braking strength, speed,
-driver launches, model weights, or stop-sign hold/resume behavior. It does not
+driver launches, model weights, or sign-only stop/release behavior. It does not
 claim to eliminate the reported false detection without scene data.
+
+The Monday candidate adds pedestrian-only release confirmation: after an
+accepted near person or a person with unavailable depth, require at least three
+fresh clear messages spanning at least one second before releasing that hold.
+A new near/unknown person or an invalid message resets the sequence. Missing
+messages cannot finish it. An empty scene without a prior person still clears
+immediately, and a present stop sign still requests STOP independently. The
+one-second/three-message settings are provisional software defaults, not a
+validated claim that an occluded person has left the road. See MONDAY_TEST.md.
 
 ## Review on a laptop first
 
@@ -33,13 +42,15 @@ From the repository root, with NumPy installed:
 
 ```bash
 python3 src/vehicle_drivers/gem_gnss_control/test/test_person_depth_diagnostics.py
+python3 src/vehicle_drivers/gem_gnss_control/test/test_person_release.py
 git diff --check
 ```
 
 These are offline software checks. They do not validate camera accuracy,
-RF-DETR performance or physical vehicle braking. Two pre-existing tests in
-`test_object_stop.py` expect permanent latching, whereas the current helper
-clears STOP on a later valid clear message. This patch preserves that behavior.
+RF-DETR performance or physical vehicle braking. The reviewed base already has
+two failing permanent-latch tests in `test_object_stop.py`; they disagree with
+its existing release behavior. Pedestrian confirmation does not introduce a
+permanent latch, and sign-only release behavior remains as in the reviewed base.
 
 ## Next parked camera check
 
