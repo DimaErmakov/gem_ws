@@ -61,6 +61,7 @@ from lanekeeping import LaneKeeping
 # start point, so the program does not finish at the start. Not a ROS parameter.
 START_ZONE_RADIUS = 3.0
 NO_LANE_SPEED = 2.0
+VALID_FRAMES_TO_EXIT_TURN = 3
 
 # Initialize pygame for joystick
 pygame.init()
@@ -207,7 +208,7 @@ class PurePursuit(Node):
         ).value
         # Extreme-right-turn recovery when the lane disappears TODO
         self.declare_parameter(
-            "no_lane_frames_for_turn", 15
+            "no_lane_frames_for_turn", 4
         )  # X; <= 0 disables the feature
         self.declare_parameter(
             "extreme_right_front_angle_deg", 35.0
@@ -221,6 +222,7 @@ class PurePursuit(Node):
         ).value
         self.extreme_turn_speed = self.get_parameter("extreme_turn_speed").value
         self.no_lane_frames = 0  # consecutive camera frames with no lane waypoints
+        self.valid_lane_frames = 0 # consecutive valid frames for exit hysteresis
 
         self._img_width = self.get_parameter("img_width").value
         self._img_height = self.get_parameter("img_height").value
@@ -568,6 +570,7 @@ class PurePursuit(Node):
 
     def _lane_lost(self):
         self._clear_waypoints()
+        self.valid_lane_frames = 0
         self.no_lane_frames += 1
 
     def _on_camera_image(self, msg):
@@ -598,7 +601,9 @@ class PurePursuit(Node):
             self._lane_lost()
             return
 
-        self.no_lane_frames = 0  # lane is back, reset the counter
+        self.valid_lane_frames += 1
+        if self.valid_lane_frames >= VALID_FRAMES_TO_EXIT_TURN:
+            self.no_lane_frames = 0  # lane is back, reset the counter
         self.waypoints = np.asarray(waypoints, dtype=float)
 
     def _on_depth_image(self, msg: Image):
@@ -888,7 +893,7 @@ class PurePursuit(Node):
                 extreme_turn = (
                     self.no_lane_frames_for_turn > 0
                     and self.no_lane_frames >= self.no_lane_frames_for_turn
-                    and not self._in_turn
+                    # and not self._in_turn
                 )
 
                 if extreme_turn:
