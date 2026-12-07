@@ -240,7 +240,7 @@ class PurePursuit(Node):
 
         # Development feature: dormant by default; no model imports in this node.
         # TODO
-        self.declare_parameter("object_control_enabled", False)
+        self.declare_parameter("object_control_enabled", True)
 
         self.declare_parameter("object_stop_distance_m", 13.0)
         self.declare_parameter("object_stop_brake", 0.8)

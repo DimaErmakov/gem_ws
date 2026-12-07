@@ -115,8 +115,8 @@ class ObjectStop:
             self.last_stamp = source
             self.reason = reason or "clear"
             self.latched = reason is not None
-        except (KeyError, TypeError, ValueError, OverflowError):
-            print("error")
+        except (KeyError, TypeError, ValueError, OverflowError) as e:
+            print(f"object_stop: rejected detector message: {e}")
             self._reset_person_clear()
             # self.reason = 'invalid_or_unavailable_perception'
             # self.latched = True

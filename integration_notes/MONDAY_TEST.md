@@ -48,7 +48,7 @@ CUDA_VISIBLE_DEVICES="" ~/gem_ws_gem_or_death/gem-stop-sign-transfer/.venv/bin/p
   'from gem_gnss_control.object_detector import main; main()' --ros-args \
   -p checkpoint:=/home/gem/gem-transfer-v2/checkpoint_best_total.pth \
   -p depth_aligned_to_rgb:=true \
-  -p person_confidence:=0.3 \
+  -p person_confidence:=0.6 \
   -p person_torso_depth_fallback:=false
 ```
 
