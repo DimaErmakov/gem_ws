@@ -24,11 +24,11 @@ class ObjectDetector(Node):
         defaults = {
             'checkpoint': '', 'camera_topic': '/oak/rgb/image_raw',
             'depth_topic': '/oak/stereo/image_raw', 'depth_aligned_to_rgb': False,
-            'confidence': 0.3, 'device': 'cpu', 'resolution': 512,
+            'confidence': 0.6, 'device': 'cpu', 'resolution': 512,
             'max_depth_delta_sec': 0.1, 'max_frame_age_sec': 1.0,
             'depth_16u_scale': 0.001, 'depth_32f_scale': 1.0,
             'person_torso_depth_fallback': False,
-            'person_confidence': 0.3,
+            'person_confidence': 0.6,
         }
         for name, value in defaults.items():
             self.declare_parameter(name, value)

@@ -61,7 +61,7 @@ from lanekeeping import LaneKeeping
 # GPS finish is armed only after the vehicle leaves this radius around the
 # start point, so the program does not finish at the start. Not a ROS parameter.
 START_ZONE_RADIUS = 3.0
-NO_LANE_SPEED = 2.0
+NO_LANE_SPEED = 1.0
 
 # Initialize pygame for joystick
 pygame.init()
@@ -131,8 +131,8 @@ class PurePursuit(Node):
         self.declare_parameter("offset", 1.26)
         self.declare_parameter("origin_lat", 40.0927422)
         self.declare_parameter("origin_lon", -88.2359639)
-        self.declare_parameter("desired_speed", 2.6)
-        self.declare_parameter("max_accel", 0.5)
+        self.declare_parameter("desired_speed", 0.5)
+        self.declare_parameter("max_accel", 0.1)
         self.declare_parameter("stop_distance", 2.0)
 
         self.declare_parameter("kick_start_accel", 0.3)
@@ -169,9 +169,7 @@ class PurePursuit(Node):
             "kick_start_speed_threshold"
         ).value
 
-        self.desired_speed = min(
-            5.0, self.get_parameter("desired_speed").value
-        )  # desired speed capped at 5 m/s
+        self.desired_speed = 1
         self.max_accel = min(
             2.0, self.get_parameter("max_accel").value
         )  # max acceleration capped at 2 m/s^2
@@ -202,6 +200,7 @@ class PurePursuit(Node):
         self.cy = self.get_parameter("cy").value
         self.declare_parameter("img_width", 768)
         self.declare_parameter("img_height", 480)
+        self.get_logger().info(f"{self.desired_speed}")
 
         self._img_width = self.get_parameter("img_width").value
         self._img_height = self.get_parameter("img_height").value
@@ -241,19 +240,18 @@ class PurePursuit(Node):
 
         # Development feature: dormant by default; no model imports in this node.
         # TODO
-        self.declare_parameter("object_control_enabled", True)
-        self.declare_parameter("object_depth_verified", True)
+        self.declare_parameter("object_control_enabled", False)
+
         self.declare_parameter("object_stop_distance_m", 13.0)
-        self.declare_parameter("object_stop_brake", 0.5)
-        self.declare_parameter("object_result_timeout_sec", 3.0)
+        self.declare_parameter("object_stop_brake", 0.8)
+        self.declare_parameter("object_result_timeout_sec", 1.0)
         self.object_control_enabled = self.get_parameter("object_control_enabled").value
         distance = self.get_parameter("object_stop_distance_m").value
         self.object_stop_brake = self.get_parameter("object_stop_brake").value
         timeout = self.get_parameter("object_result_timeout_sec").value
         if self.object_control_enabled:
             if not (
-                self.get_parameter("object_depth_verified").value
-                and math.isfinite(distance)
+                math.isfinite(distance)
                 and distance > 0
                 and math.isfinite(self.object_stop_brake)
                 and 0 < self.object_stop_brake <= 0.8
@@ -552,7 +550,7 @@ class PurePursuit(Node):
         self._in_turn = lane_det_results.get("in_turn", True)
         if self._in_turn:
             self.cone_detected = False
-        lane_det_results = self._right_lane_only_if_straight(lane_det_results)
+        # lane_det_results = self._right_lane_only_if_straight(lane_det_results)
 
         desired_lane, frame = self._lane_keeper.lane_keeping(lane_det_results)
         self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(frame, encoding="bgr8"))
@@ -949,7 +947,7 @@ class PurePursuit(Node):
 
             self.global_cmd.enable = True
             self.global_pub.publish(self.global_cmd)
-
+            self.get_logger().info(f"{self.desired_speed}")
             self.get_logger().info(
                 f"Target: ({target_x:.2f}, {target_y:.2f}), Speed: {self.speed:.2f}, "
                 f"Throttle: {throttle_cmd:.2f}, Steering: {steering_wheel_angle:.2f}"
