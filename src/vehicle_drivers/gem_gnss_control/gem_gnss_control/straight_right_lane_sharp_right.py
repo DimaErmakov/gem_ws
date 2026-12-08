@@ -60,7 +60,7 @@ from lanekeeping import LaneKeeping
 # GPS finish is armed only after the vehicle leaves this radius around the
 # start point, so the program does not finish at the start. Not a ROS parameter.
 START_ZONE_RADIUS = 3.0
-NO_LANE_SPEED = 2.0
+NO_LANE_SPEED = 1.0
 VALID_FRAMES_TO_EXIT_TURN = 3
 
 # Initialize pygame for joystick
@@ -169,9 +169,7 @@ class PurePursuit(Node):
             "kick_start_speed_threshold"
         ).value
 
-        self.desired_speed = min(
-            5.0, self.get_parameter("desired_speed").value
-        )  # desired speed capped at 5 m/s
+        self.desired_speed = 1.0
         self.max_accel = min(
             2.0, self.get_parameter("max_accel").value
         )  # max acceleration capped at 2 m/s^2
@@ -222,7 +220,7 @@ class PurePursuit(Node):
         ).value
         self.extreme_turn_speed = self.get_parameter("extreme_turn_speed").value
         self.no_lane_frames = 0  # consecutive camera frames with no lane waypoints
-        self.valid_lane_frames = 0 # consecutive valid frames for exit hysteresis
+        self.valid_lane_frames = 0  # consecutive valid frames for exit hysteresis
 
         self._img_width = self.get_parameter("img_width").value
         self._img_height = self.get_parameter("img_height").value
