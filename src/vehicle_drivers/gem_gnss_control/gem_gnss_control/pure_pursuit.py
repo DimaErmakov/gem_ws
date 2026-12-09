@@ -244,7 +244,10 @@ class PurePursuit(Node):
         self._cv_bridge = CvBridge()
         self._depth_m = None
 
-        # Development feature: dormant by default; no model imports in this node.
+        # Steering-error brake state (steering-wheel degrees)
+        self.steer_brake_on_deg = 60.0  # engage brake above this error
+        self.steer_brake_off_deg = 40.0  # release brake below this error
+        self.steer_brake_active = False
         # TODO
         self.declare_parameter("object_control_enabled", True)
 
@@ -935,7 +938,7 @@ class PurePursuit(Node):
             steer_error_deg = abs(
                 steering_wheel_angle - math.degrees(self.current_steer_rad)
             )
-
+            # TODO
             # Hysteresis: brake turns on above the on threshold and releases
             # only after the error falls below the lower off threshold
             if self.steer_brake_active:
