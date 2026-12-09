@@ -61,11 +61,7 @@ from lanekeeping import LaneKeeping
 # GPS finish is armed only after the vehicle leaves this radius around the
 # start point, so the program does not finish at the start. Not a ROS parameter.
 START_ZONE_RADIUS = 3.0
-<<<<<<< HEAD:src/vehicle_drivers/gem_gnss_control/gem_gnss_control/pure_pursuit_12_8_version.py
 NO_LANE_SPEED = 1.7
-=======
-NO_LANE_SPEED = 1.01
->>>>>>> 90c6a71acfb8ac1943ed63304459470085fb3331:src/vehicle_drivers/gem_gnss_control/gem_gnss_control/aiden_pure_pursuit.py
 
 # Initialize pygame for joystick
 pygame.init()
@@ -173,11 +169,7 @@ class PurePursuit(Node):
             "kick_start_speed_threshold"
         ).value
 
-<<<<<<< HEAD:src/vehicle_drivers/gem_gnss_control/gem_gnss_control/pure_pursuit_12_8_version.py
         self.desired_speed = 1.5
-=======
-        self.desired_speed = 1.01
->>>>>>> 90c6a71acfb8ac1943ed63304459470085fb3331:src/vehicle_drivers/gem_gnss_control/gem_gnss_control/aiden_pure_pursuit.py
         self.max_accel = min(
             2.0, self.get_parameter("max_accel").value
         )  # max acceleration capped at 2 m/s^2
@@ -233,7 +225,9 @@ class PurePursuit(Node):
         self.lane_fit_topic = self.get_parameter("lane_fit_topic").value
 
         self.current_steer_rad = 0.0
-        self.create_subscription(SystemRptFloat, "/pacmod/steering_rpt", self.steer_rpt_callback, 10)
+        self.create_subscription(
+            SystemRptFloat, "/pacmod/steering_rpt", self.steer_rpt_callback, 10
+        )
 
         # Lane detection and keeping are created once here, not per frame
         self._lane_keeper = LaneKeeping(
@@ -854,9 +848,9 @@ class PurePursuit(Node):
 
                 return
             if self._in_turn:
-                self.desired_speed =1.2
+                self.desired_speed = 1.2
             else:
-                self.desired_speed =1.7
+                self.desired_speed = 1.7
 
             if self._apply_object_stop():
                 return
@@ -874,14 +868,14 @@ class PurePursuit(Node):
             waypoints = self.waypoints
             # if waypoints.shape[0] == 0:
             #     count_no_way += 1
-            if waypoints.shape[0] == 0: #and self.count_no_way > 10:
+            if waypoints.shape[0] == 0:  # and self.count_no_way > 10:
                 self.get_logger().warn(
                     "No lane waypoints this cycle, holding course and slowing",
                     throttle_duration_sec=1.0,
                 )
 
                 # Republish the last steering command to maintain course
-                #TODO
+                # TODO
                 # steering_wheel_angle = self.front2steer(math.degrees(45.0))
                 # self.steer_cmd.angular_position = math.radians(steering_wheel_angle)
                 # self.steer_cmd.angular_position = math.radians(self.steer_cmd.angular_position +0.25)
@@ -939,7 +933,7 @@ class PurePursuit(Node):
             # if the desired steering command is off from current steering command by a threshold, brake
             diff = abs(steering_wheel_angle - math.degrees(self.current_steer_rad))
             # self.get_logger().info(f"{diff}")
-            if (abs(steering_wheel_angle - math.degrees(self.current_steer_rad)) > 60):
+            if abs(steering_wheel_angle - math.degrees(self.current_steer_rad)) > 60:
                 # set brakes
                 self.get_logger().info(f"STOP {diff}")
                 # self._apply_object_stop()
@@ -948,8 +942,10 @@ class PurePursuit(Node):
                 self.accel_cmd.command = 0.0
                 self.accel_pub.publish(self.accel_cmd)
                 automatic = self.object_stop_brake
-                self.brake_cmd.command = max(automatic, max(0.0, min(self.brake_value, 0.8)))
-                
+                self.brake_cmd.command = max(
+                    automatic, max(0.0, min(self.brake_value, 0.8))
+                )
+
                 self.brake_pub.publish(self.brake_cmd)
                 # self.steer_pub.publish(self.steer_cmd)
                 self.global_cmd.enable = True
@@ -959,7 +955,6 @@ class PurePursuit(Node):
             else:
                 self.brake_cmd.command = 0.0
                 self.brake_pub.publish(self.brake_cmd)
-
 
             # Speed control
             now = self.get_clock().now().nanoseconds * 1e-9
