@@ -24,7 +24,7 @@ import rclpy
 from rclpy.node import Node
 
 from std_msgs.msg import Bool, Float32, String
-from .object_stop import ObjectStop
+from .aiden_object_stop import ObjectStop
 from pacmod2_msgs.msg import (
     PositionWithSpeed,
     VehicleSpeedRpt,
@@ -61,7 +61,7 @@ from lanekeeping import LaneKeeping
 # GPS finish is armed only after the vehicle leaves this radius around the
 # start point, so the program does not finish at the start. Not a ROS parameter.
 START_ZONE_RADIUS = 3.0
-NO_LANE_SPEED = 1.0
+NO_LANE_SPEED = 1.7
 
 # Initialize pygame for joystick
 pygame.init()
@@ -132,7 +132,7 @@ class PurePursuit(Node):
         self.declare_parameter("origin_lat", 40.0927422)
         self.declare_parameter("origin_lon", -88.2359639)
         self.declare_parameter("desired_speed", 0.5)
-        self.declare_parameter("max_accel", 0.5)
+        self.declare_parameter("max_accel", 0.1)
         self.declare_parameter("stop_distance", 2.0)
 
         self.declare_parameter("kick_start_accel", 0.3)
@@ -157,7 +157,7 @@ class PurePursuit(Node):
             self.get_logger().info(f"Using vehicle config: {vehicle_name}")
         self.vehicle_name = self.get_parameter("vehicle_name").value
         self.rate_hz = self.get_parameter("rate_hz").value
-        self.look_ahead = self.get_parameter("look_ahead").value
+        self.look_ahead = 3.0
         self.wheelbase = self.get_parameter("wheelbase").value
         self.offset = self.get_parameter("offset").value
         self.olat = self.get_parameter("origin_lat").value
@@ -169,7 +169,7 @@ class PurePursuit(Node):
             "kick_start_speed_threshold"
         ).value
 
-        self.desired_speed = 1.0
+        self.desired_speed = 1.5
         self.max_accel = min(
             2.0, self.get_parameter("max_accel").value
         )  # max acceleration capped at 2 m/s^2
@@ -200,10 +200,8 @@ class PurePursuit(Node):
         self.cy = self.get_parameter("cy").value
         self.declare_parameter("img_width", 768)
         self.declare_parameter("img_height", 480)
-        self.declare_parameter("right_only_when_straight", True)
-        self.right_only_when_straight = self.get_parameter(
-            "right_only_when_straight"
-        ).value
+        self.get_logger().info(f"{self.desired_speed}")
+        self.count_no_way = 0
 
         self._img_width = self.get_parameter("img_width").value
         self._img_height = self.get_parameter("img_height").value
@@ -214,8 +212,8 @@ class PurePursuit(Node):
 
         self.declare_parameter("camera_topic", "/oak/rgb/image_raw")
         self.camera_topic = self.get_parameter("camera_topic").value
-        self.declare_parameter("lidar_topic", "/ouster/points")
-        self.lidar_topic = self.get_parameter("lidar_topic").value
+        # self.declare_parameter("lidar_topic", "/ouster/points")
+        # self.lidar_topic = self.get_parameter("lidar_topic").value
 
         self.declare_parameter("depth_camera_topic", "/oak/stereo/image_raw")
         self.depth_camera_topic = self.get_parameter("depth_camera_topic").value
@@ -225,6 +223,9 @@ class PurePursuit(Node):
 
         self.declare_parameter("lane_fit_topic", "/ADD_lane_fit_topic")
         self.lane_fit_topic = self.get_parameter("lane_fit_topic").value
+
+        self.current_steer_rad = 0.0
+        self.create_subscription(SystemRptFloat, "/pacmod/steering_rpt", self.steer_rpt_callback, 10)
 
         # Lane detection and keeping are created once here, not per frame
         self._lane_keeper = LaneKeeping(
@@ -242,22 +243,26 @@ class PurePursuit(Node):
         self._depth_m = None
 
         # Development feature: dormant by default; no model imports in this node.
+        # TODO
         self.declare_parameter("object_control_enabled", True)
-        self.declare_parameter("object_depth_verified", True)
-        self.declare_parameter("object_stop_distance_m", 13.0)
-        self.declare_parameter("object_stop_brake", 0.5)
-        self.declare_parameter("object_result_timeout_sec", 3.0)
+
+        self.declare_parameter("object_stop_distance_m", 8.0)
+        self.declare_parameter("object_stop_brake", 0.8)
+        self.declare_parameter("object_brake_ramp_sec", 0.5)
+        self.declare_parameter("object_result_timeout_sec", 1.0)
         self.object_control_enabled = self.get_parameter("object_control_enabled").value
         distance = self.get_parameter("object_stop_distance_m").value
         self.object_stop_brake = self.get_parameter("object_stop_brake").value
+        self.object_brake_ramp_sec = self.get_parameter("object_brake_ramp_sec").value
         timeout = self.get_parameter("object_result_timeout_sec").value
         if self.object_control_enabled:
             if not (
-                self.get_parameter("object_depth_verified").value
-                and math.isfinite(distance)
+                math.isfinite(distance)
                 and distance > 0
                 and math.isfinite(self.object_stop_brake)
                 and 0 < self.object_stop_brake <= 0.8
+                and math.isfinite(self.object_brake_ramp_sec)
+                and self.object_brake_ramp_sec > 0
                 and math.isfinite(timeout)
                 and timeout > 0
             ):
@@ -306,11 +311,8 @@ class PurePursuit(Node):
             GlobalRpt, "/pacmod/global_rpt", self.global_rpt_callback, 10
         )
         self.create_subscription(Image, self.camera_topic, self._on_camera_image, 10)
-        self.create_subscription(
-            PointCloud2, self.lidar_topic, self._on_lidar_points, 10
-        )
         # self.create_subscription(
-        #     CameraInfo, self.camera_info_topic, self._on_camera_info, 10
+        #     PointCloud2, self.lidar_topic, self._on_lidar_points, 10
         # )
 
         # Publishers
@@ -369,6 +371,9 @@ class PurePursuit(Node):
         # self._dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         self.timer = self.create_timer(1.0 / self.rate_hz, self.control_loop)
+
+    def steer_rpt_callback(self, msg):
+        self.current_steer_rad = msg.output
 
     def gnss_callback(self, msg):
         # Ignore invalid fixes. The first valid fix becomes the start point.
@@ -534,29 +539,14 @@ class PurePursuit(Node):
         self.waypoints = np.empty((0, 2), dtype=float)
         # self.waypoint_pixels = []
 
-    def _right_lane_only_if_straight(self, res):
-        """When not in a turn and both lanes are trusted, drop the left lane so the
-        circular donut lane can't pull the desired lane off the right lane."""
-        # Missing key is treated as "in turn" so behavior is unchanged
-        if (
-            self.right_only_when_straight
-            and not res.get("in_turn", True)
-            and res["trust_left"]
-            and res["trust_right"]
-        ):
-            res = dict(res)  # copy so the detector's own dict isn't mutated
-            res["trust_left"] = False
-            self.get_logger().info(
-                "Straight section, both lanes trusted: using right lane only",
-                throttle_duration_sec=2.0,
-            )
-        return res
-
     def _on_camera_image(self, msg):
         """Front camera frame -> lane detection -> vehicle-frame waypoints."""
+
         self._in_turn = True
-        # Wait for depth before generating waypoints
+
+        # Missing depth is not a lane failure, so don't count it
         if self._depth_m is None:
+            self.cone_detected = False
             self._clear_waypoints()
             return
 
@@ -564,28 +554,28 @@ class PurePursuit(Node):
 
         lane_det_results = self._lane_detector.lanes_detection(image)
         if lane_det_results is None:
+            self.cone_detected = False
+            self.count_no_way += 1
             self._clear_waypoints()
             return
+        else:
+            count_no_way = 0
+
         self._in_turn = lane_det_results.get("in_turn", True)
         if self._in_turn:
             self.cone_detected = False
-
-        lane_det_results = self._right_lane_only_if_straight(lane_det_results)
+        # lane_det_results = self._right_lane_only_if_straight(lane_det_results)
 
         desired_lane, frame = self._lane_keeper.lane_keeping(lane_det_results)
-
         self.lane_fit_pub.publish(self._cv_bridge.cv2_to_imgmsg(frame, encoding="bgr8"))
 
-        # waypoints, self.waypoint_pixels = self.desired_lane_to_waypoints(
-        #     desired_lane, self._depth_m
-        # )
         waypoints, _ = self.desired_lane_to_waypoints(desired_lane, self._depth_m)
         if not waypoints:
             self._clear_waypoints()
             return
 
-        wp = np.asarray(waypoints, dtype=float)
-        self.waypoints = wp
+        self.no_lane_frames = 0  # lane is back, reset the counter
+        self.waypoints = np.asarray(waypoints, dtype=float)
 
     def _on_depth_image(self, msg: Image):
         """Depth camera frames; stores clean 2D depth in meters and republishes as 32FC1."""
@@ -611,17 +601,17 @@ class PurePursuit(Node):
         out_msg.header = msg.header
         self.depth_pub.publish(out_msg)
 
-    def _on_lidar_points(self, msg):
-        """Callback for 3D LiDAR point cloud data."""
-        # self.get_logger().info(
-        #     f"Received PointCloud2 | Frame ID: {msg.header.frame_id}, Points: {len(msg.data)} bytes",
-        #     throttle_duration_sec=2.0,
-        # )
-        self._lidar_msg = msg
-        if not self._in_turn:
-            self.cone_detected = self.detect_cone(6.0)
-        else:
-            self.cone_detected = False
+    # def _on_lidar_points(self, msg):
+    #     """Callback for 3D LiDAR point cloud data."""
+    #     # self.get_logger().info(
+    #     #     f"Received PointCloud2 | Frame ID: {msg.header.frame_id}, Points: {len(msg.data)} bytes",
+    #     #     throttle_duration_sec=2.0,
+    #     # )
+    #     self._lidar_msg = msg
+    #     if not self._in_turn and False:
+    #         self.cone_detected = self.detect_cone(6.0)
+    #     else:
+    #         self.cone_detected = False
 
     def dist_3D(self, p1, p2):
         return math.sqrt(
@@ -629,7 +619,7 @@ class PurePursuit(Node):
         )
 
     def front2steer(self, f_angle):
-        f_angle = max(min(f_angle, 35), -35)
+        f_angle = max(min(f_angle, 45), -45)
         angle = abs(f_angle)
         steer_angle = -0.1084 * angle**2 + 21.775 * angle
         return round(steer_angle if f_angle >= 0 else -steer_angle, 2)
@@ -666,7 +656,7 @@ class PurePursuit(Node):
 
         # Binary mask of points that correlate to a cone
         in_zone = (
-            (x < -1)  # in front of car past camera mounts TODO
+            (x < -1)  # in front of car past camera mounts
             & (y > -1.5)  # within lane width
             & (y < 1.5)  # within lane width
             & (z <= self.height_of_cones_threshold - 2.2)  # below cone height
@@ -727,12 +717,11 @@ class PurePursuit(Node):
         self.kick_start_active = False
         self.accel_cmd.command = 0.0
         self.accel_pub.publish(self.accel_cmd)
-        # Retain the team's ramp duration. Never reduce an operator brake request.
         automatic = self.object_stop_brake * min(
-            1.0, (now - self._object_brake_started) / max(0.01, self.ramp_duration)
+            1.0,
+            (now - self._object_brake_started) / max(0.01, self.object_brake_ramp_sec),
         )
-        self.brake_cmd.command = self.max_stop_brake
-        # self.brake_cmd.command = max(automatic, max(0.0, min(self.brake_value, 0.8)))
+        self.brake_cmd.command = max(automatic, max(0.0, min(self.brake_value, 0.8)))
         self.brake_pub.publish(self.brake_cmd)
         self.steer_pub.publish(self.steer_cmd)
         self.global_cmd.enable = True
@@ -856,6 +845,10 @@ class PurePursuit(Node):
                 self.global_pub.publish(self.global_cmd)
 
                 return
+            if self._in_turn:
+                self.desired_speed =1.2
+            else:
+                self.desired_speed =1.7
 
             if self._apply_object_stop():
                 return
@@ -871,13 +864,20 @@ class PurePursuit(Node):
 
             # No lane this cycle: hold the last steering angle and slow to NO_LANE_SPEED
             waypoints = self.waypoints
-            if waypoints.shape[0] == 0:
+            # if waypoints.shape[0] == 0:
+            #     count_no_way += 1
+            if waypoints.shape[0] == 0: #and self.count_no_way > 10:
                 self.get_logger().warn(
                     "No lane waypoints this cycle, holding course and slowing",
                     throttle_duration_sec=1.0,
                 )
 
                 # Republish the last steering command to maintain course
+                #TODO
+                # steering_wheel_angle = self.front2steer(math.degrees(45.0))
+                # self.steer_cmd.angular_position = math.radians(steering_wheel_angle)
+                # self.steer_cmd.angular_position = math.radians(self.steer_cmd.angular_position +0.25)
+
                 self.steer_pub.publish(self.steer_cmd)
 
                 # Hold a reduced target speed (never zero) through the speed PID
@@ -925,7 +925,33 @@ class PurePursuit(Node):
             steering_wheel_angle = self.front2steer(math.degrees(steering_angle))
 
             self.steer_cmd.angular_position = math.radians(steering_wheel_angle)
+            # self.get_logger().info(f"{self.steer_cmd.angular_position}")
             self.steer_pub.publish(self.steer_cmd)
+
+            # if the desired steering command is off from current steering command by a threshold, brake
+            diff = abs(steering_wheel_angle - math.degrees(self.current_steer_rad))
+            # self.get_logger().info(f"{diff}")
+            if (abs(steering_wheel_angle - math.degrees(self.current_steer_rad)) > 60):
+                # set brakes
+                self.get_logger().info(f"STOP {diff}")
+                # self._apply_object_stop()
+                self.pid_speed.reset()
+                self.kick_start_active = False
+                self.accel_cmd.command = 0.0
+                self.accel_pub.publish(self.accel_cmd)
+                automatic = self.object_stop_brake
+                self.brake_cmd.command = max(automatic, max(0.0, min(self.brake_value, 0.8)))
+                
+                self.brake_pub.publish(self.brake_cmd)
+                # self.steer_pub.publish(self.steer_cmd)
+                self.global_cmd.enable = True
+                self.global_pub.publish(self.global_cmd)
+                # self.brake_cmd.command = 1.0
+                # self.brake_pub.publish(self.brake_cmd)
+            else:
+                self.brake_cmd.command = 0.0
+                self.brake_pub.publish(self.brake_cmd)
+
 
             # Speed control
             now = self.get_clock().now().nanoseconds * 1e-9
@@ -972,7 +998,7 @@ class PurePursuit(Node):
 
             self.global_cmd.enable = True
             self.global_pub.publish(self.global_cmd)
-
+            self.get_logger().info(f"{self.desired_speed}")
             self.get_logger().info(
                 f"Target: ({target_x:.2f}, {target_y:.2f}), Speed: {self.speed:.2f}, "
                 f"Throttle: {throttle_cmd:.2f}, Steering: {steering_wheel_angle:.2f}"
