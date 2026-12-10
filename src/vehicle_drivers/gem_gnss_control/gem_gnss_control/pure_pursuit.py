@@ -276,6 +276,20 @@ class PurePursuit(Node):
                     "stop distance/brake, and a positive timeout"
                 )
         self._object_stop = ObjectStop(distance, timeout)
+        # Use the unchanged helper separately for pedestrians, so a sign cannot
+        # overwrite a pedestrian reason when both appear in the same result.
+        self._pedestrian_stop = ObjectStop(distance, timeout)
+        self._stop_sign_state = "armed"
+        self._stop_sign_hold_started = None
+        self._stop_sign_last_step = None
+        self._stop_sign_near = False
+        self._stop_sign_expires = None
+        self._stop_sign_clear_since = None
+        self._stop_sign_clear_count = 0
+        self._stop_sign_last_clear = None
+        self._object_speed_mps = None
+        self._object_speed_received = None
+        self._object_last_reason = None
         self._object_brake_started = None
         self.create_subscription(
             String, "/gem/objects/detections", self._on_object_detections, 1
@@ -411,7 +425,14 @@ class PurePursuit(Node):
         return math.hypot(e, n)
 
     def speed_callback(self, msg):
-        self.speed = self.speed_filter.get_data(msg.vehicle_speed)
+        raw_speed = float(msg.vehicle_speed)
+        if not math.isfinite(raw_speed):
+            self._object_speed_mps = None
+            self._object_speed_received = None
+            return
+        self._object_speed_mps = raw_speed
+        self._object_speed_received = time.monotonic()
+        self.speed = self.speed_filter.get_data(raw_speed)
 
     def enable_callback(self, msg):
         self.pacmod_enable = msg.data
@@ -695,9 +716,98 @@ class PurePursuit(Node):
             payload = json.loads(msg.data)
         except (ValueError, TypeError):
             payload = {}
-        self._object_stop.update(
-            payload, time.monotonic(), self.get_clock().now().nanoseconds * 1e-9
+        received = time.monotonic()
+        source_now = self.get_clock().now().nanoseconds * 1e-9
+        previous_stamp = self._object_stop.last_stamp
+        self._object_stop.update(payload, received, source_now)
+        # Keep the existing helper's acceptance/fault policy. Rejected or
+        # repeated messages must not rearm a sign or count as a clear result.
+        if self._object_stop.last_stamp == previous_stamp:
+            self._stop_sign_clear_since = None
+            self._stop_sign_clear_count = 0
+            self._stop_sign_last_clear = None
+            return
+
+        detections = payload["detections"]
+        people = [d for d in detections if d["class_name"] == "person"]
+        self._pedestrian_stop.update(
+            {**payload, "detections": people}, received, source_now
         )
+        signs = [d for d in detections if d["class_name"] == "stop_sign"]
+        sign_near = False
+        for detection in signs:
+            distance = detection.get("depth_z_m")
+            if distance is None or isinstance(distance, bool):
+                continue
+            try:
+                distance = float(distance)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(distance) and 0 < distance <= self._object_stop.stop_distance:
+                sign_near = True
+        self._stop_sign_near = sign_near
+        self._stop_sign_expires = received + self._object_stop.timeout - (
+            source_now - self._object_stop.last_stamp
+        )
+
+        # Rearm only after new accepted results consistently show no sign.
+        # A distant/unknown-distance visible sign still belongs to this encounter.
+        if self._stop_sign_state == "served" and not signs:
+            if (self._stop_sign_last_clear is not None
+                    and received - self._stop_sign_last_clear > min(self._object_stop.timeout, 1.0)):
+                self._stop_sign_clear_since = None
+                self._stop_sign_clear_count = 0
+            if self._stop_sign_clear_since is None:
+                self._stop_sign_clear_since = received
+            self._stop_sign_clear_count += 1
+            self._stop_sign_last_clear = received
+            if (received - self._stop_sign_clear_since >= 1.0
+                    and self._stop_sign_clear_count >= 3):
+                self._stop_sign_state = "armed"
+                self._stop_sign_clear_since = None
+                self._stop_sign_clear_count = 0
+                self._stop_sign_last_clear = None
+                self.get_logger().info("Stop sign rearmed after fresh clear results")
+        else:
+            self._stop_sign_clear_since = None
+            self._stop_sign_clear_count = 0
+            self._stop_sign_last_clear = None
+
+    def _stop_sign_should_stop(self, now):
+        if (self._stop_sign_last_step is not None
+                and not 0 <= now - self._stop_sign_last_step <= 1.0):
+            self._stop_sign_hold_started = None
+            if self._stop_sign_state == "holding":
+                self._stop_sign_state = "braking"
+        self._stop_sign_last_step = now
+
+        fresh_sign = self._stop_sign_expires is not None and now <= self._stop_sign_expires
+        if self._stop_sign_state == "armed" and self._stop_sign_near and fresh_sign:
+            self._stop_sign_state = "braking"
+
+        if self._stop_sign_state not in ("braking", "holding"):
+            return False
+        speed_fresh = (
+            self._object_speed_received is not None
+            and self._object_speed_mps is not None
+            and 0 <= now - self._object_speed_received <= 1.0
+        )
+        vehicle_stopped = speed_fresh and abs(self._object_speed_mps) < 0.05
+        if not vehicle_stopped:
+            self._stop_sign_state = "braking"
+            self._stop_sign_hold_started = None
+            return True
+        if self._stop_sign_hold_started is None:
+            self._stop_sign_hold_started = now
+            self._stop_sign_state = "holding"
+        if now - self._stop_sign_hold_started < 3.0:
+            return True
+        self._stop_sign_state = "served"
+        self._stop_sign_hold_started = None
+        self._stop_sign_clear_since = None
+        self._stop_sign_clear_count = 0
+        self._stop_sign_last_clear = None
+        return False
 
     def _apply_object_stop(self):
         # if object control is disabled, do nothing
@@ -706,11 +816,22 @@ class PurePursuit(Node):
 
         now = time.monotonic()
 
-        # Check whether there is a pedestrian or stop sign
         stop, reason = self._object_stop.check(now)
-
-        # if no reason to stop, reset the brake start time and return False to continue normal operation
-        if not stop and not self.cone_detected:
+        person_stopping, person_reason = self._pedestrian_stop.check(now)
+        sign_stopping = self._stop_sign_should_stop(now)
+        # Preserve existing non-sign STOP reasons; no new perception-fault STOPs.
+        other_stopping = stop and reason not in ("person", "stop_sign")
+        should_stop = person_stopping or self.cone_detected or sign_stopping or other_stopping
+        active_reason = (
+            person_reason if person_stopping else "cone" if self.cone_detected
+            else "stop_sign_" + self._stop_sign_state if sign_stopping
+            else reason if other_stopping else "clear"
+        )
+        if active_reason != self._object_last_reason:
+            decision = "STOP" if should_stop else "CLEAR"
+            self.get_logger().info(f"Object control: {decision}, reason={active_reason}")
+            self._object_last_reason = active_reason
+        if not should_stop:
             self._object_brake_started = None
             return False
 
