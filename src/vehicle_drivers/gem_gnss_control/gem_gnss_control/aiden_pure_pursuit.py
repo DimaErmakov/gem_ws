@@ -127,11 +127,9 @@ class PurePursuit(Node):
         vehicle_name = self.get_parameter("vehicle_name").value
         self.declare_parameter("wheelbase", 2.57)
         self.declare_parameter("rate_hz", 20)
-        self.declare_parameter("look_ahead", 5.0)
         self.declare_parameter("offset", 1.26)
         self.declare_parameter("origin_lat", 40.0927422)
         self.declare_parameter("origin_lon", -88.2359639)
-        self.declare_parameter("desired_speed", 0.5)
         self.declare_parameter("max_accel", 0.1)
         self.declare_parameter("stop_distance", 2.0)
 
@@ -157,7 +155,7 @@ class PurePursuit(Node):
             self.get_logger().info(f"Using vehicle config: {vehicle_name}")
         self.vehicle_name = self.get_parameter("vehicle_name").value
         self.rate_hz = self.get_parameter("rate_hz").value
-        self.look_ahead = self.get_parameter("look_ahead").value
+        self.look_ahead = 5.0
         self.wheelbase = self.get_parameter("wheelbase").value
         self.offset = self.get_parameter("offset").value
         self.olat = self.get_parameter("origin_lat").value
@@ -169,7 +167,7 @@ class PurePursuit(Node):
             "kick_start_speed_threshold"
         ).value
 
-        self.desired_speed = 1.01
+        self.desired_speed = 1.5
         self.max_accel = min(
             2.0, self.get_parameter("max_accel").value
         )  # max acceleration capped at 2 m/s^2

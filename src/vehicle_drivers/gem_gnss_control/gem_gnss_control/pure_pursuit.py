@@ -127,11 +127,9 @@ class PurePursuit(Node):
         vehicle_name = self.get_parameter("vehicle_name").value
         self.declare_parameter("wheelbase", 2.57)
         self.declare_parameter("rate_hz", 20)
-        self.declare_parameter("look_ahead", 5.0)
         self.declare_parameter("offset", 1.26)
         self.declare_parameter("origin_lat", 40.0927422)
         self.declare_parameter("origin_lon", -88.2359639)
-        self.declare_parameter("desired_speed", 0.5)
         self.declare_parameter("max_accel", 0.1)
         self.declare_parameter("stop_distance", 2.0)
 
@@ -157,7 +155,7 @@ class PurePursuit(Node):
             self.get_logger().info(f"Using vehicle config: {vehicle_name}")
         self.vehicle_name = self.get_parameter("vehicle_name").value
         self.rate_hz = self.get_parameter("rate_hz").value
-        self.look_ahead = 3.0
+        self.look_ahead = 5.0
         self.wheelbase = self.get_parameter("wheelbase").value
         self.offset = self.get_parameter("offset").value
         self.olat = self.get_parameter("origin_lat").value
@@ -169,7 +167,7 @@ class PurePursuit(Node):
             "kick_start_speed_threshold"
         ).value
 
-        self.desired_speed = 1.5
+        self.desired_speed = 1.3
         self.max_accel = min(
             2.0, self.get_parameter("max_accel").value
         )  # max acceleration capped at 2 m/s^2
@@ -743,26 +741,36 @@ class PurePursuit(Node):
                 distance = float(distance)
             except (TypeError, ValueError, OverflowError):
                 continue
-            if math.isfinite(distance) and 0 < distance <= self._object_stop.stop_distance:
+            if (
+                math.isfinite(distance)
+                and 0 < distance <= self._object_stop.stop_distance
+            ):
                 sign_near = True
         self._stop_sign_near = sign_near
-        self._stop_sign_expires = received + self._object_stop.timeout - (
-            source_now - self._object_stop.last_stamp
+        self._stop_sign_expires = (
+            received
+            + self._object_stop.timeout
+            - (source_now - self._object_stop.last_stamp)
         )
 
         # Rearm only after new accepted results consistently show no sign.
         # A distant/unknown-distance visible sign still belongs to this encounter.
         if self._stop_sign_state == "served" and not signs:
-            if (self._stop_sign_last_clear is not None
-                    and received - self._stop_sign_last_clear > min(self._object_stop.timeout, 1.0)):
+            if (
+                self._stop_sign_last_clear is not None
+                and received - self._stop_sign_last_clear
+                > min(self._object_stop.timeout, 1.0)
+            ):
                 self._stop_sign_clear_since = None
                 self._stop_sign_clear_count = 0
             if self._stop_sign_clear_since is None:
                 self._stop_sign_clear_since = received
             self._stop_sign_clear_count += 1
             self._stop_sign_last_clear = received
-            if (received - self._stop_sign_clear_since >= 1.0
-                    and self._stop_sign_clear_count >= 3):
+            if (
+                received - self._stop_sign_clear_since >= 1.0
+                and self._stop_sign_clear_count >= 3
+            ):
                 self._stop_sign_state = "armed"
                 self._stop_sign_clear_since = None
                 self._stop_sign_clear_count = 0
@@ -774,14 +782,18 @@ class PurePursuit(Node):
             self._stop_sign_last_clear = None
 
     def _stop_sign_should_stop(self, now):
-        if (self._stop_sign_last_step is not None
-                and not 0 <= now - self._stop_sign_last_step <= 1.0):
+        if (
+            self._stop_sign_last_step is not None
+            and not 0 <= now - self._stop_sign_last_step <= 1.0
+        ):
             self._stop_sign_hold_started = None
             if self._stop_sign_state == "holding":
                 self._stop_sign_state = "braking"
         self._stop_sign_last_step = now
 
-        fresh_sign = self._stop_sign_expires is not None and now <= self._stop_sign_expires
+        fresh_sign = (
+            self._stop_sign_expires is not None and now <= self._stop_sign_expires
+        )
         if self._stop_sign_state == "armed" and self._stop_sign_near and fresh_sign:
             self._stop_sign_state = "braking"
 
@@ -821,15 +833,27 @@ class PurePursuit(Node):
         sign_stopping = self._stop_sign_should_stop(now)
         # Preserve existing non-sign STOP reasons; no new perception-fault STOPs.
         other_stopping = stop and reason not in ("person", "stop_sign")
-        should_stop = person_stopping or self.cone_detected or sign_stopping or other_stopping
+        should_stop = (
+            person_stopping or self.cone_detected or sign_stopping or other_stopping
+        )
         active_reason = (
-            person_reason if person_stopping else "cone" if self.cone_detected
-            else "stop_sign_" + self._stop_sign_state if sign_stopping
-            else reason if other_stopping else "clear"
+            person_reason
+            if person_stopping
+            else (
+                "cone"
+                if self.cone_detected
+                else (
+                    "stop_sign_" + self._stop_sign_state
+                    if sign_stopping
+                    else reason if other_stopping else "clear"
+                )
+            )
         )
         if active_reason != self._object_last_reason:
             decision = "STOP" if should_stop else "CLEAR"
-            self.get_logger().info(f"Object control: {decision}, reason={active_reason}")
+            self.get_logger().info(
+                f"Object control: {decision}, reason={active_reason}"
+            )
             self._object_last_reason = active_reason
         if not should_stop:
             self._object_brake_started = None
@@ -973,9 +997,9 @@ class PurePursuit(Node):
                 return
 
             if self._in_turn:
-                self.desired_speed = 1.2
+                self.desired_speed = 1.3
             else:
-                self.desired_speed = 1.7
+                self.desired_speed = 1.3
 
             if self._apply_object_stop():
                 return

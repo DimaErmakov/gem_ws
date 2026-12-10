@@ -157,7 +157,7 @@ class PurePursuit(Node):
             self.get_logger().info(f"Using vehicle config: {vehicle_name}")
         self.vehicle_name = self.get_parameter("vehicle_name").value
         self.rate_hz = self.get_parameter("rate_hz").value
-        self.look_ahead = 3.0
+        self.look_ahead = 5.0
         self.wheelbase = self.get_parameter("wheelbase").value
         self.offset = self.get_parameter("offset").value
         self.olat = self.get_parameter("origin_lat").value
